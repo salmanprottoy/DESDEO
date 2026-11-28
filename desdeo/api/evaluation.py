@@ -6,7 +6,9 @@ Ground truth comes from the case labels, never from the classifier being evaluat
 """
 
 import hashlib
+import json
 import platform
+import re
 import subprocess
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
@@ -347,6 +349,26 @@ def _git(repo_root: Path, *args: str) -> str | None:
     return result.stdout.strip()
 
 
+CODE_REVISION_FILE = ".code-revision.json"
+"""Written next to a code copy that has no git history (e.g. synced to a cluster); names its commit."""
+
+
+def _code_revision(repo_root: Path) -> tuple[str | None, str | None, bool | None, str | None]:
+    """Return ``(commit, branch, dirty, source)`` from git, else from the revision file, else unknowns."""
+    commit = _git(repo_root, "rev-parse", "HEAD")
+    if commit is not None:
+        status = _git(repo_root, "status", "--porcelain", "--untracked-files=no")
+        branch = _git(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
+        return commit, branch, (bool(status) if status is not None else None), "git"
+    try:
+        recorded = json.loads((repo_root / CODE_REVISION_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None, None, None
+    dirty = recorded.get("dirty")
+    dirty = dirty if isinstance(dirty, bool) else None
+    return recorded.get("commit"), recorded.get("branch"), dirty, CODE_REVISION_FILE
+
+
 def run_provenance(
     benchmark_path: Path,
     *,
@@ -356,14 +378,16 @@ def run_provenance(
     """Describe exactly which code, data and environment produced a benchmark run.
 
     ``git_dirty`` is true when tracked files differ from the commit, in which case the commit alone
-    does not reproduce the run.
+    does not reproduce the run. Without git history the code version comes from ``CODE_REVISION_FILE``;
+    ``code_revision_source`` says which was used (``None`` when the version is unknown).
     """
-    status = _git(repo_root, "status", "--porcelain", "--untracked-files=no")
+    commit, branch, dirty, source = _code_revision(repo_root)
     return {
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "git_commit": _git(repo_root, "rev-parse", "HEAD"),
-        "git_branch": _git(repo_root, "rev-parse", "--abbrev-ref", "HEAD"),
-        "git_dirty": bool(status) if status is not None else None,
+        "git_commit": commit,
+        "git_branch": branch,
+        "git_dirty": dirty,
+        "code_revision_source": source,
         "benchmark_file": benchmark_path.name,
         "benchmark_sha256": hashlib.sha256(benchmark_path.read_bytes()).hexdigest(),
         "python": platform.python_version(),
@@ -388,3 +412,33 @@ def ollama_model_digests(
         if isinstance(model, dict) and model.get("digest")
     }
     return {model_id: available[model_id] for model_id in model_ids if model_id in available}
+
+
+_HF_SNAPSHOT = re.compile(r"models--(?P<owner>[^/]+?)--(?P<name>[^/]+)/snapshots/(?P<revision>[^/]+)/?$")
+
+
+def vllm_model_snapshots(
+    model_ids: Iterable[str],
+    *,
+    fetch_models: Callable[[], dict[str, Any]],
+) -> dict[str, str]:
+    """Return ``repository@revision`` for configured models served by vLLM from a Hugging Face snapshot.
+
+    ``fetch_models`` returns the OpenAI-compatible ``/v1/models`` response, whose ``root`` is the
+    snapshot path vLLM loaded. Models served any other way are left out; empty if unreachable.
+    """
+    try:
+        listing = fetch_models()
+    except (OSError, ValueError):
+        return {}
+    roots = {
+        str(model.get("id")): str(model.get("root"))
+        for model in listing.get("data", [])
+        if isinstance(model, dict) and model.get("root")
+    }
+    snapshots: dict[str, str] = {}
+    for model_id in model_ids:
+        match = _HF_SNAPSHOT.search(roots.get(model_id, ""))
+        if match:
+            snapshots[model_id] = f"{match['owner']}/{match['name']}@{match['revision']}"
+    return snapshots

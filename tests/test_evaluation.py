@@ -236,6 +236,65 @@ def test_ollama_digests_are_matched_to_configured_models() -> None:
     assert ollama_model_digests(["ministral-3:8b"], fetch_tags=unreachable) == {}
 
 
+def test_run_provenance_reads_code_revision_file_without_git(tmp_path) -> None:
+    """A copy without git history (as synced to Roihu) is identified by the revision file written at sync time."""
+    import json  # noqa: PLC0415
+
+    from desdeo.api.evaluation import CODE_REVISION_FILE, run_provenance  # noqa: PLC0415
+
+    benchmark = tmp_path / "bench.json"
+    benchmark.write_text("{}", encoding="utf-8")
+    (tmp_path / CODE_REVISION_FILE).write_text(
+        json.dumps({"commit": "a30ba3a5", "branch": "feature/x", "dirty": False}), encoding="utf-8"
+    )
+
+    provenance = run_provenance(benchmark, repo_root=tmp_path)
+
+    assert provenance["git_commit"] == "a30ba3a5"
+    assert provenance["git_branch"] == "feature/x"
+    assert provenance["git_dirty"] is False
+    assert provenance["code_revision_source"] == CODE_REVISION_FILE
+
+
+def test_run_provenance_without_git_or_revision_file_is_unknown(tmp_path) -> None:
+    """Without git or a revision file the code version is reported as unknown, never guessed."""
+    from desdeo.api.evaluation import run_provenance  # noqa: PLC0415
+
+    benchmark = tmp_path / "bench.json"
+    benchmark.write_text("{}", encoding="utf-8")
+
+    provenance = run_provenance(benchmark, repo_root=tmp_path)
+
+    assert provenance["git_commit"] is None
+    assert provenance["git_dirty"] is None
+    assert provenance["code_revision_source"] is None
+
+
+def test_vllm_snapshots_name_the_hugging_face_repository_and_revision() -> None:
+    """vLLM-served models are identified by the Hugging Face snapshot they were loaded from."""
+    from desdeo.api.evaluation import vllm_model_snapshots  # noqa: PLC0415
+
+    models = {
+        "data": [
+            {
+                "id": "qwen3.5-9b",
+                "root": "/scratch/p/hf-cache/hub/models--Qwen--Qwen3.5-9B/snapshots/c2022362",
+            },
+            {"id": "ollama-style", "root": "ollama-style"},
+            {"id": "not-configured", "root": "/x/models--a--b/snapshots/r1"},
+        ]
+    }
+
+    assert vllm_model_snapshots(["qwen3.5-9b", "ollama-style"], fetch_models=lambda: models) == {
+        "qwen3.5-9b": "Qwen/Qwen3.5-9B@c2022362"
+    }
+
+    def unreachable() -> dict:
+        raise OSError("connection refused")
+
+    assert vllm_model_snapshots(["qwen3.5-9b"], fetch_models=unreachable) == {}
+
+
 def test_benchmark_case_ids_serialize_in_a_stable_order() -> None:
     """Expected evidence ids are written sorted, so rebuilding a benchmark gives a byte-identical file."""
     from desdeo.api.evaluation import BenchmarkCaseSpec  # noqa: PLC0415

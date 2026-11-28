@@ -23,6 +23,7 @@ from desdeo.api.evaluation import (
     compare_models,
     ollama_model_digests,
     run_provenance,
+    vllm_model_snapshots,
 )
 from desdeo.api.grounded_chat import (
     GroundedAnswer,
@@ -49,6 +50,27 @@ def _fetch_ollama_tags() -> dict:
     except httpx.HTTPError as error:
         raise OSError(str(error)) from error
     return response.json()
+
+
+def _fetch_openai_models() -> dict:
+    """Read ``/v1/models`` from the local OpenAI-compatible server (vLLM reports each model's snapshot)."""
+    base_url = os.environ.get("XNIMBUS_LOCAL_BASE_URL", LOCAL_BASE_URL).removesuffix("/")
+    api_key = os.environ.get("XNIMBUS_LOCAL_API_KEY", "ollama")
+    try:
+        response = httpx.get(f"{base_url}/models", headers={"Authorization": f"Bearer {api_key}"}, timeout=5)
+        response.raise_for_status()
+    except httpx.HTTPError as error:
+        raise OSError(str(error)) from error
+    return response.json()
+
+
+def _local_model_identities(model_ids: list[str]) -> dict[str, str]:
+    """Ollama digests where available, otherwise the Hugging Face snapshot a vLLM server loaded."""
+    identities = ollama_model_digests(model_ids, fetch_tags=_fetch_ollama_tags)
+    missing = [model_id for model_id in model_ids if model_id not in identities]
+    if missing:
+        identities |= vllm_model_snapshots(missing, fetch_models=_fetch_openai_models)
+    return identities
 
 
 class AbstainingClient:
@@ -115,7 +137,7 @@ def _markdown_report(report: EvaluationReport) -> str:
         f"Code: `{report.provenance.get('git_branch')}` @ `{report.provenance.get('git_commit')}`"
         f" (uncommitted changes: {report.provenance.get('git_dirty')})  ",
         f"Benchmark SHA-256: `{report.provenance.get('benchmark_sha256')}`  ",
-        f"Local model digests: {report.provenance.get('local_model_digests') or 'none'}",
+        f"Local model digests (Ollama) or snapshots (vLLM): {report.provenance.get('local_model_digests') or 'none'}",
         "",
         "Automated verifier metrics measure the deployed deterministic boundary. They do not replace human ",
         "annotation of semantic helpfulness or relevance.",
@@ -201,9 +223,8 @@ def main() -> None:
     started = run_provenance(
         args.benchmark,
         repo_root=ROOT,
-        local_model_digests=ollama_model_digests(
-            [profile.model_id for _, profile in models.values() if profile.provider == "local"],
-            fetch_tags=_fetch_ollama_tags,
+        local_model_digests=_local_model_identities(
+            [profile.model_id for _, profile in models.values() if profile.provider == "local"]
         ),
     )
     report = compare_models(cases, models, benchmark_version=benchmark.benchmark_version, repetitions=args.repetitions)

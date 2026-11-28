@@ -53,8 +53,9 @@ export XNIMBUS_LOCAL_THINKING_CONTROL=chat_template
 export XNIMBUS_LOCAL_TIMEOUT_SECONDS=180
 
 mkdir -p "$OUT_DIR" "$TORCHINDUCTOR_CACHE_DIR" "$LOCAL_HF_HOME"
-module purge
-module load python-vllm/0.29.0
+# shellcheck source=vllm_common.sh
+source "$CODE_DIR/scripts/xnimbus_eval/roihu/vllm_common.sh"
+load_vllm_module
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv | tee "$OUT_DIR/gpu.csv"
 
 server_pid=""
@@ -66,15 +67,6 @@ stop_server() {
     server_pid=""
 }
 trap stop_server EXIT
-
-# Extra vLLM arguments per model family.
-model_args() {
-    case "$1" in
-        mistral-small-*) echo "--tokenizer-mode mistral" ;;  # repository ships tekken.json, no tokenizer.json
-        gpt-oss-*) echo "--reasoning-parser openai_gptoss" ;;
-        *) echo "" ;;
-    esac
-}
 
 for entry in $MODELS; do
     name=${entry%%=*}
@@ -100,8 +92,13 @@ PY
         export HF_HUB_OFFLINE=1
     fi
 
+    # Serve the exact snapshot directory: pins the weights, and /v1/models then reports
+    # .../models--<owner>--<name>/snapshots/<revision>, which the benchmark report records.
+    snapshot=$(snapshot_path "$HF_HOME" "$repo")
+    echo "snapshot $snapshot"
+
     # shellcheck disable=SC2046  # model_args intentionally splits into separate arguments
-    apptainer exec --bind="$(csc-common-bind)" "$SIF" vllm serve "$repo" \
+    apptainer exec --bind="$(csc-common-bind)" "$SIF" vllm serve "$snapshot" \
         --served-model-name "$name" \
         --host 127.0.0.1 --port "$PORT" \
         --max-model-len 16384 \

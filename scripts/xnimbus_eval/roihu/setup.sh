@@ -34,8 +34,9 @@ if ! command -v uv >/dev/null 2>&1; then
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$UV_BIN_DIR" UV_NO_MODIFY_PATH=1 sh
 fi
 cd "$CODE_DIR"
-# coco-experiment and tsp-solver have no ARM wheels and are not used by the chat benchmark.
-uv sync --frozen --no-dev --no-install-package coco-experiment --no-install-package tsp-solver
+# coco-experiment has no ARM wheel and is not used by the chat benchmark. tsp-solver is a pure-Python
+# sdist that builds on ARM, and desdeo.api.models imports it (via desdeo.tools.score_bands).
+uv sync --frozen --no-dev --no-install-package coco-experiment
 .venv/bin/python -c "import desdeo.api.evaluation, desdeo.api.llm_config; print('benchmark client OK')"
 
 echo "== 2/2 Model weights into $HF_HOME"
