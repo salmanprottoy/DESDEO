@@ -13,6 +13,11 @@ load_vllm_module() {
     fi
     module purge
     module load python-vllm/0.29.0
+    # gpt-oss tokenizer vocab files, downloaded by setup.sh (the job cannot fetch them).
+    local vocab_dir=/scratch/${SLURM_JOB_ACCOUNT:-${PROJECT:-none}}/$USER/tiktoken
+    if [[ -s "$vocab_dir/o200k_base.tiktoken" ]]; then
+        export TIKTOKEN_ENCODINGS_BASE=$vocab_dir
+    fi
 }
 
 # Extra vLLM arguments per model family (served name prefix).
@@ -20,7 +25,9 @@ model_args() {
     case "$1" in
         mistral-small-*) echo "--tokenizer-mode mistral" ;;  # repository ships tekken.json, no tokenizer.json
         # On Hopper vLLM picks FlashInfer's GDN prefill kernel, which needs cutlass.cute; CSC's container lacks it.
-        qwen3.5-*) echo "--gdn-prefill-backend triton" ;;
+        # Qwen3.5 is a hybrid Mamba model: vLLM's default 1024 sequences exceed the Mamba cache of the
+        # 27B model at 0.85 GPU memory; the chat client sends one request at a time anyway.
+        qwen3.5-*) echo "--gdn-prefill-backend triton --max-num-seqs 256" ;;
         # The default FlashAttention path for Gemma 4 also imports cutlass.cute.
         gemma4-*) echo "--attention-backend TRITON_ATTN" ;;
         gpt-oss-*) echo "--reasoning-parser openai_gptoss" ;;

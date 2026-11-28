@@ -58,4 +58,17 @@ snapshot_download(
 PY
 done
 du -sh "$HF_HOME"
+
+# gpt-oss: vLLM's Harmony tokenizer loads these OpenAI vocab files at the first request. Inside the
+# job it cannot fetch them ("failed to download or load vocab file", HTTP 500 for most requests), so
+# keep checked copies on scratch; vllm_common.sh points TIKTOKEN_ENCODINGS_BASE at them.
+vocab_dir=$SCRATCH_DIR/tiktoken
+mkdir -p "$vocab_dir"
+# Hashes as pinned in openai_harmony (src/tiktoken_ext/public_encodings.rs).
+for pair in o200k_base:446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d \
+    cl100k_base:223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7; do
+    file=$vocab_dir/${pair%%:*}.tiktoken
+    [[ -s "$file" ]] || curl -sSfL -o "$file" "https://openaipublic.blob.core.windows.net/encodings/${pair%%:*}.tiktoken"
+    echo "${pair#*:}  $file" | sha256sum -c -
+done
 echo "Setup finished. Submit the benchmark with run_benchmark.sbatch."

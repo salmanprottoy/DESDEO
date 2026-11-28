@@ -34,6 +34,8 @@ printf '{"commit": "%s", "branch": "%s", "dirty": %s}\n' "$commit" "$branch" "$d
 # Tracked files only: no local databases, results, virtual environments or secrets.
 git ls-files -z | rsync -a --from0 --files-from=- ./ "$REMOTE:$CODE_DIR/"
 rsync -a "$revision" "$REMOTE:$CODE_DIR/.code-revision.json"
+# uv.lock is git-ignored in this repository but pins the environment; `uv sync --frozen` needs it.
+rsync -a uv.lock "$REMOTE:$CODE_DIR/uv.lock"
 echo "Synced $branch @ ${commit:0:8} (dirty: $dirty) to $REMOTE:$CODE_DIR"
 
 # Same environment flags as setup.sh. Older installs put uv in ~/.local/share/bin instead of ~/.local/bin.

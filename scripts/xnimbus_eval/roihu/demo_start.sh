@@ -3,10 +3,14 @@
 # Run from the repository root:
 #
 #   ROIHU_USER=<csc user> PROJECT=project_<number> bash scripts/xnimbus_eval/roihu/demo_start.sh
+#   ROIHU_USER=… PROJECT=… bash scripts/xnimbus_eval/roihu/demo_start.sh --app   # everything on Roihu
 #   bash scripts/xnimbus_eval/roihu/demo_start.sh --local     # fallback: local Ollama, no Roihu
 #
-# On success it writes $STATE_DIR/env with the XNIMBUS_LOCAL_* settings; start the API with
-# demo_api.sh, which reads that file. Stop everything with demo_stop.sh.
+# Default mode: only the model runs on Roihu. On success it writes $STATE_DIR/env with the
+# XNIMBUS_LOCAL_* settings; start the API with demo_api.sh, which reads that file.
+# --app: model, DESDEO API and web UI all run in one Roihu job (serve_app.sbatch); open the printed
+# http://localhost:5173 address and log in with the printed password. Needs setup_webui.sh once.
+# Stop everything with demo_stop.sh.
 #
 # Settings (environment): MODEL (served-name=HF repo), LOCAL_MODEL (Ollama tag for --local),
 # LOCAL_PORT (tunnel port, default 8001), QUEUE_TIMEOUT / START_TIMEOUT (seconds), HOURS (job length).
@@ -15,9 +19,18 @@ set -euo pipefail
 STATE_DIR=${STATE_DIR:-$HOME/.cache/xnimbus-demo}
 MODEL=${MODEL:-qwen3.5-9b=Qwen/Qwen3.5-9B}
 LOCAL_MODEL=${LOCAL_MODEL:-qwen3.5:9b}
-LOCAL_PORT=${LOCAL_PORT:-8001}
+APP=false
+[[ "${1:-}" == "--app" ]] && APP=true
+if [[ $APP == true ]]; then
+    LOCAL_PORT=${LOCAL_PORT:-5173}  # the API's CORS list allows the web UI on 5173
+    START_TIMEOUT=${START_TIMEOUT:-1200}
+    JOB_SCRIPT=serve_app.sbatch LOG_PREFIX=xnimbus-app READY_MARK="DEMO READY"
+else
+    LOCAL_PORT=${LOCAL_PORT:-8001}
+    START_TIMEOUT=${START_TIMEOUT:-600}
+    JOB_SCRIPT=serve_chat.sbatch LOG_PREFIX=xnimbus-chat READY_MARK="Application startup complete"
+fi
 QUEUE_TIMEOUT=${QUEUE_TIMEOUT:-1200}
-START_TIMEOUT=${START_TIMEOUT:-600}
 HOURS=${HOURS:-4}
 HOST=${HOST:-roihu-gpu.csc.fi}
 
@@ -68,7 +81,14 @@ fi
 : "${ROIHU_USER:?Set ROIHU_USER to your CSC user name}"
 : "${PROJECT:?Set PROJECT, for example: project_2001234}"
 REMOTE=$ROIHU_USER@$HOST
-CODE_DIR=${CODE_DIR:-/projappl/$PROJECT/$ROIHU_USER/DESDEO}
+# --app uses its own copy on /scratch (synced with CODE_DIR=… sync_code.sh): demo changes never touch
+# the copy a running benchmark reads its code revision from, and node_modules would not fit the
+# /projappl file limit.
+if [[ $APP == true ]]; then
+    CODE_DIR=${CODE_DIR:-/scratch/$PROJECT/$ROIHU_USER/DESDEO-demo}
+else
+    CODE_DIR=${CODE_DIR:-/projappl/$PROJECT/$ROIHU_USER/DESDEO}
+fi
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30)
 
 if [[ -f "$STATE_DIR/job" ]]; then
@@ -97,13 +117,19 @@ if [[ ! -s "$key_file" ]]; then
 fi
 key=$(<"$key_file")
 "${SSH[@]}" "$REMOTE" "umask 077 && cat > ~/.xnimbus-chat-key" <"$key_file"
+if [[ $APP == true ]]; then
+    # Web UI login for user "analyst"; the node is reachable by other cluster users.
+    password_file=$STATE_DIR/app-password
+    [[ -s "$password_file" ]] || (umask 077 && openssl rand -base64 18 | tr -d '/+=' >"$password_file")
+    "${SSH[@]}" "$REMOTE" "umask 077 && cat > ~/.xnimbus-demo-password" <"$password_file"
+fi
 
 # 4. Submit the server job.
 job=$("${SSH[@]}" "$REMOTE" "cd '$CODE_DIR' && sbatch --parsable --account='$PROJECT' --time=$HOURS:00:00 \
-    --export=ALL,MODEL='$MODEL' scripts/xnimbus_eval/roihu/serve_chat.sbatch") \
+    --export=ALL,MODEL='$MODEL',CODE_DIR='$CODE_DIR' scripts/xnimbus_eval/roihu/$JOB_SCRIPT") \
     || fail "sbatch was refused." "Is the code synced? Run sync_code.sh. Billing units left: ssh $REMOTE csc-projects"
 echo "$job" >"$STATE_DIR/job"
-echo "roihu" >"$STATE_DIR/mode"
+if [[ $APP == true ]]; then echo "roihu-app" >"$STATE_DIR/mode"; else echo "roihu" >"$STATE_DIR/mode"; fi
 say "Submitted job $job (${MODEL%%=*}, ${HOURS} h)"
 
 # 5. Wait for a GPU.
@@ -111,27 +137,27 @@ deadline=$((SECONDS + QUEUE_TIMEOUT))
 while :; do
     state=$("${SSH[@]}" "$REMOTE" "squeue -h -j $job -o '%T %R'" 2>/dev/null || true)
     [[ "$state" == RUNNING* ]] && break
-    [[ -z "$state" ]] && fail "Job $job ended before it started." "ssh $REMOTE 'cat $CODE_DIR/xnimbus-chat-$job.out'"
+    [[ -z "$state" ]] && fail "Job $job ended before it started." "ssh $REMOTE 'cat $CODE_DIR/$LOG_PREFIX-$job.out'"
     ((SECONDS < deadline)) || fail "No GPU after $((QUEUE_TIMEOUT / 60)) min (job $job: $state)." \
         "The queue is busy. Run demo_stop.sh, then use the fallback: demo_start.sh --local"
     say "Waiting for a GPU… ($state)"
     sleep 15
 done
 
-# 6. Wait for vLLM to load the model.
-log=$CODE_DIR/xnimbus-chat-$job.out
+# 6. Wait for vLLM to load the model (and, with --app, for the API and web UI).
+log=$CODE_DIR/$LOG_PREFIX-$job.out
 deadline=$((SECONDS + START_TIMEOUT))
-until "${SSH[@]}" "$REMOTE" "grep -q 'Application startup complete' '$log'" 2>/dev/null; do
+until "${SSH[@]}" "$REMOTE" "grep -q '$READY_MARK' '$log'" 2>/dev/null; do
     if ! "${SSH[@]}" "$REMOTE" "squeue -h -j $job" 2>/dev/null | grep -q .; then
         fail "The model server stopped while loading." "Last lines: ssh $REMOTE 'tail -40 $log'"
     fi
     ((SECONDS < deadline)) || fail "Model did not finish loading in $((START_TIMEOUT / 60)) min." "ssh $REMOTE 'tail -40 $log'"
-    say "Loading the model on the GPU…"
+    say "Starting on the GPU node… (model first, then API and web UI with --app)"
     sleep 15
 done
 endpoint=$("${SSH[@]}" "$REMOTE" "sed -n 's/^ENDPOINT //p' '$log' | head -1")
 [[ "$endpoint" == *:* ]] || fail "Could not read the server address from $log."
-say "Model server is up at $endpoint"
+say "Server is up at $endpoint"
 
 # 7. Tunnel.
 if lsof -nP -iTCP:"$LOCAL_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -140,14 +166,24 @@ fi
 # nohup: the tunnel must outlive this script and the terminal it was started from.
 nohup "${SSH[@]}" -N -o ExitOnForwardFailure=yes -L "$LOCAL_PORT:$endpoint" "$REMOTE" >"$STATE_DIR/tunnel.log" 2>&1 &
 echo $! >"$STATE_DIR/tunnel"
-for _ in $(seq 1 20); do
-    curl -sf -m 3 -H "Authorization: Bearer $key" "http://localhost:$LOCAL_PORT/v1/models" >/dev/null && break
+if [[ $APP == true ]]; then probe=http://localhost:$LOCAL_PORT/; else probe=http://localhost:$LOCAL_PORT/v1/models; fi
+for _ in $(seq 1 30); do
+    curl -sf -m 10 -H "Authorization: Bearer $key" "$probe" >/dev/null && break
     kill -0 "$(<"$STATE_DIR/tunnel")" 2>/dev/null || fail "The SSH tunnel closed."
     sleep 1
 done
 
-# 8. End-to-end check: a real answer through the tunnel.
+# 8. End-to-end check through the tunnel.
 name=${MODEL%%=*}
+if [[ $APP == true ]]; then
+    # The job already got a model answer on the node; here: the web UI and a login through it.
+    curl -sf -m 60 -o /dev/null "http://localhost:$LOCAL_PORT/" || fail "The web UI does not load through the tunnel."
+    curl -sf -m 30 -o /dev/null "http://localhost:$LOCAL_PORT/api/login" --data-urlencode "username=analyst" \
+        --data-urlencode "password=$(<"$password_file")" || fail "Login through the tunnel failed."
+    say "READY. Job $job runs until $(date -v+"${HOURS}"H +%H:%M 2>/dev/null || date -d "+$HOURS hours" +%H:%M)."
+    say "Open http://localhost:$LOCAL_PORT  and log in as: analyst / $(<"$password_file")"
+    exit 0
+fi
 # Same thinking switch DESDEO sends to vLLM (desdeo/api/llm_config.py); ignored by other model templates.
 reply=$(chat_check "http://localhost:$LOCAL_PORT/v1" "$key" "$name" '"chat_template_kwargs":{"enable_thinking":false},') \
     || fail "The model did not answer through the tunnel."
