@@ -361,6 +361,8 @@ def chat(
         solution_indices=list(range(num_solutions)),
         preference=preference.model_dump() if preference is not None else None,
         reference_point=getattr(preference, "aspiration_levels", None),
+        # The solution the DM classified: needed to reconstruct the classification for why-questions.
+        current_objectives=getattr(actual_state, "current_objectives", None) or None,
     )
     evidence.facts.extend(
         build_experiment_facts(

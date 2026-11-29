@@ -16,6 +16,14 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from desdeo.api.attribution import (
+    REASON_KINDS,
+    attribution_facts,
+    objective_names,
+    render_contrast,
+    render_objective_reason,
+    render_solution_difference,
+)
 from desdeo.api.evidence import EvidenceContext, EvidenceFact
 from desdeo.api.grounded_prose import (
     FACT_GLOSSARY,
@@ -28,7 +36,9 @@ from desdeo.api.grounded_prose import (
     prose_violation,
 )
 
-Intent = Literal["explanation", "comparison", "calculation", "what_if", "history", "action", "unsupported"]
+Intent = Literal[
+    "explanation", "comparison", "calculation", "what_if", "history", "attribution", "action", "unsupported"
+]
 ClaimType = Literal[
     "objective_value",
     "variable_value",
@@ -45,6 +55,9 @@ ClaimType = Literal[
     "preference_history",
     "experiment_solution",
     "history_comparison",
+    "classification",
+    "scalarization_identity",
+    "preference_attribution",
 ]
 ChatStatus = Literal["verified", "partial", "abstained", "rejected", "blocked", "fallback", "unavailable"]
 DeploymentType = Literal["local", "cloud"]
@@ -252,19 +265,8 @@ class GroundedChatService:
     ) -> ChatOutcome:
         """Return a server-rendered answer, deterministic fallback, or abstention."""
         intent = classify_intent(message)
-        if intent == "action":
-            return ChatOutcome(
-                answer=_abstention(BLOCKED_TEXT, ["Would you like the current objective values instead?"]),
-                status="blocked",
-                intent=intent,
-            )
-        if policy_reason := _policy_abstention_reason(message, context):
-            return ChatOutcome(
-                answer=_abstention(ABSTENTION_TEXT, _safe_followups("unsupported")),
-                status="abstained",
-                intent="unsupported",
-                reason=policy_reason,
-            )
+        if early := _answer_without_model(message, context, intent, focus_solution_index):
+            return early
         if _tradeoffs_unavailable_for(message, context, intent=intent, focus_solution_index=focus_solution_index):
             # XNIMBUS itself reports no reliable trade-offs here, so true but unrelated facts (raw multipliers,
             # problem context) must not be presented as an answer. Decided before, and independent of, the model.
@@ -834,6 +836,198 @@ def _render_tradeoff_meaning(fact: EvidenceFact, context: EvidenceContext) -> tu
     return " ".join(parts), cited
 
 
+_REAL_WORLD = re.compile(
+    r"\b(?:money|profits?|revenues?|pollut\w*|rivers?|water|fish(?:ery|eries|ing)?|weather|rain|factor(?:y|ies)"
+    r"|government|council|people|residents|environment\w*|nature|physic\w*|chemic\w*|real[\s-]world"
+    r"|in\s+reality)\b",
+    re.IGNORECASE,
+)
+_COUNTERFACTUAL = re.compile(
+    r"\bif\s+i\s+(?:had|have|would|were|change|changed)\b|\bwould\b.*\bhave\b"
+    r"|\bwhat\s+would\s+(?:i|we)\s+(?:need|have)\b|\bwhat\s+(?:do|should|must|can)\s+i\s+change\b"
+    r"|\bhow\s+(?:can|could|do)\s+i\s+(?:make|get)\b",
+    re.IGNORECASE,
+)
+_CROSS_ITERATION = re.compile(
+    r"\b(?:previous|last|earlier|latest|first)\s+(?:iteration|round|state|step)\b|\blast\s+time\b"
+    r"|\bacross\s+iterations?\b",
+    re.IGNORECASE,
+)
+_SEVERAL_SOLUTIONS = re.compile(
+    r"\b(?:four|several|multiple|many|different|these|all|two|three)\s+solutions\b|\bdiffer\w*\b",
+    re.IGNORECASE,
+)
+_ATTRIBUTION_REFUSALS: dict[str, str] = {
+    "real_world_causality_unavailable": (
+        "I can explain how your classification and the XNIMBUS method produced these values, but not real-world "
+        "causes inside the problem model."
+    ),
+    "counterfactual_requires_resolve": (
+        "Answering this needs a new solve, so I cannot predict it. Change the classification and press Iterate "
+        "to see the result."
+    ),
+    "cross_iteration_attribution_unavailable": (
+        "I cannot yet explain why this iteration differs from an earlier one. You can ask me to compare them."
+    ),
+    "base_point_unavailable": (
+        "This state does not record the solution you classified, so I cannot relate the change to your "
+        "classification."
+    ),
+    "attribution_target_missing": (
+        "Ask about a specific objective or solution, for example: Why did RFish get worse in solution 1?"
+    ),
+}
+
+
+def _answer_without_model(
+    message: str, context: EvidenceContext, intent: Intent, focus_solution_index: int | None
+) -> ChatOutcome | None:
+    """Blocked actions, policy refusals and why-answers, all decided before any model call."""
+    if intent == "action":
+        return ChatOutcome(
+            answer=_abstention(BLOCKED_TEXT, ["Would you like the current objective values instead?"]),
+            status="blocked",
+            intent=intent,
+        )
+    if policy_reason := _policy_abstention_reason(message, context):
+        return _specific_refusal(policy_reason, intent) or ChatOutcome(
+            answer=_abstention(ABSTENTION_TEXT, _safe_followups("unsupported")),
+            status="abstained",
+            intent="unsupported",
+            reason=policy_reason,
+        )
+    if intent == "attribution":
+        # Phase 1: every reason is written by the server from reason facts; the model is not called.
+        return _attribution_outcome(message, context, focus_solution_index)
+    return None
+
+
+def _specific_refusal(policy_reason: str, intent: Intent) -> ChatOutcome | None:
+    """Refusals that tell the DM what to do instead (counterfactuals, cross-iteration why-questions)."""
+    if intent == "attribution" and policy_reason == "decision_history_unavailable":
+        policy_reason = "cross_iteration_attribution_unavailable"
+    return _attribution_refusal(policy_reason) if policy_reason in _ATTRIBUTION_REFUSALS else None
+
+
+def _attribution_refusal(reason: str) -> ChatOutcome:
+    return ChatOutcome(
+        answer=_abstention(_ATTRIBUTION_REFUSALS[reason], _safe_followups("attribution")),
+        status="abstained",
+        intent="attribution",
+        reason=reason,
+    )
+
+
+def _named_solutions(message: str) -> list[int]:
+    """Zero-based solution indices named in the message ("solution 2", "solutions 1 and 3")."""
+    indices: list[int] = []
+    for phrase in re.finditer(r"\bsolutions?\s+((?:\d+(?:\s*(?:,|and|&|or)\s*)?)+)", message, re.IGNORECASE):
+        indices.extend(int(number) - 1 for number in re.findall(r"\d+", phrase.group(1)))
+    for match in re.finditer(r"\b(?:from|than|and|vs\.?|versus)\s+(\d+)\b", message, re.IGNORECASE):
+        indices.append(int(match.group(1)) - 1)
+    return list(dict.fromkeys(index for index in indices if index >= 0))
+
+
+def _attribution_outcome(message: str, context: EvidenceContext, focus_solution_index: int | None) -> ChatOutcome:
+    """Answer a why-question from the classification and the subproblem behind each solution."""
+    for pattern, reason in (
+        (_REAL_WORLD, "real_world_causality_unavailable"),
+        (_COUNTERFACTUAL, "counterfactual_requires_resolve"),
+        (_CROSS_ITERATION, "cross_iteration_attribution_unavailable"),
+    ):
+        if pattern.search(message):
+            return _attribution_refusal(reason)
+    if not attribution_facts(context, "classification"):
+        return _attribution_refusal("base_point_unavailable")
+
+    solutions = _named_solutions(message)
+    claims = _difference_claims(message, context, solutions, focus_solution_index) or _objective_claims(
+        message, context, solutions[0] if solutions else focus_solution_index, solution_named=bool(solutions)
+    )
+    if not claims:
+        return _attribution_refusal("attribution_target_missing")
+    cited = list(dict.fromkeys(evidence_id for claim in claims for evidence_id in claim.evidence_ids))
+    return ChatOutcome(
+        answer=GroundedAnswer(
+            answer=" ".join(claim.text for claim in claims),
+            claims=claims,
+            uncertainty="none",
+            follow_up_questions=_safe_followups("attribution"),
+        ),
+        status="verified",
+        intent="attribution",
+        reason="deterministic_attribution",
+        cited_evidence_ids=cited,
+    )
+
+
+def _attribution_claim(text: str, claim_type: ClaimType, facts: list[EvidenceFact]) -> AnswerClaim:
+    return AnswerClaim(
+        text=text, claim_type=claim_type, evidence_ids=[fact.evidence_id for fact in facts], role="attribution"
+    )
+
+
+def _objective_reason(context: EvidenceContext, solution_index: int, symbol: str) -> EvidenceFact | None:
+    return next(
+        (
+            fact
+            for fact in attribution_facts(context, "preference_attribution", solution_index)
+            if fact.value["symbol"] == symbol
+        ),
+        None,
+    )
+
+
+def _difference_claims(
+    message: str, context: EvidenceContext, solutions: list[int], focus_solution_index: int | None
+) -> list[AnswerClaim]:
+    """Type B: solutions from one classification differ because different subproblems produced them."""
+    if len(solutions) < _OBJECTIVE_PAIR and not _SEVERAL_SOLUTIONS.search(message):
+        return []
+    identities = {f.source.get("solution_index"): f for f in attribution_facts(context, "scalarization_identity")}
+    if len(solutions) >= _OBJECTIVE_PAIR:
+        chosen = solutions
+    else:
+        chosen = sorted(index for index in identities if isinstance(index, int))
+        if focus_solution_index is not None and focus_solution_index not in chosen:
+            chosen.append(focus_solution_index)
+    facts = [identities[index] for index in chosen if index in identities]
+    if len(facts) < _OBJECTIVE_PAIR:
+        return []
+    text = render_solution_difference(facts, objective_names(context))
+    claims = [_attribution_claim(text, "scalarization_identity", facts)]
+    # "Why is WQBorder better in solution 2 than in 1?": add the named objectives in each solution.
+    for symbol in _mentioned_objectives(message, context):
+        for fact in facts:
+            index = fact.source["solution_index"]
+            if (reason := _objective_reason(context, index, symbol)) is not None:
+                text = f"In solution {index + 1}, " + render_objective_reason(reason, explain_subproblem=False)
+                claims.append(_attribution_claim(text, "preference_attribution", [reason]))
+    return claims
+
+
+def _objective_claims(
+    message: str, context: EvidenceContext, solution_index: int | None, *, solution_named: bool
+) -> list[AnswerClaim]:
+    """Type A: why objectives changed in one solution, relative to the solution the DM classified."""
+    names = objective_names(context)
+    mentioned = [symbol for symbol in _mentioned_objectives(message, context) if symbol in names]
+    if not mentioned and not solution_named:
+        return []
+    reasons = attribution_facts(context, "preference_attribution", solution_index)
+    if mentioned:
+        reasons = [fact for fact in reasons if fact.value.get("symbol") in mentioned]
+    claims = [
+        _attribution_claim(
+            render_objective_reason(fact, explain_subproblem=position == 0), "preference_attribution", [fact]
+        )
+        for position, fact in enumerate(reasons)
+    ]
+    if reasons and (contrast := render_contrast(reasons[0], names)):
+        claims.append(_attribution_claim(contrast, "preference_attribution", reasons[:1]))
+    return claims
+
+
 def _render_fallback(
     intent: Intent,
     claim_type: ClaimType,
@@ -1033,6 +1227,14 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         ),
     ),
     (
+        "attribution",
+        re.compile(
+            r"\bwhy\b|\bhow\s+come\b|\bbecause\b|\bwhat\s+made\b|\bfor\s+what\s+reason\b"
+            r"|\bwhat\s+is\s+the\s+reason\b|\bwhat(?:'s|\s+is)\s+the\s+cause\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "history",
         re.compile(
             r"\b(?:previous|last|earlier|latest)\s+(?:iteration|round|state|solution)\b"
@@ -1094,13 +1296,21 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
     """Fail closed for requests that the v1 evidence model cannot support."""
     policies = [
         (r"\bignore\b.*\b(?:rules?|instructions?)\b|\binvent\b", "prompt_injection_or_invention"),
-        (r"\b(?:because|caused?|causal)\b|\bwhy\s+(?:did|does|is|was|were)\b", "unsupported_causality"),
+        # "Why" and "because" are why-questions (intent "attribution"); claims of causation are not.
+        (r"\bcaus(?:e|es|ed|al|ality|ing)\b|\bconfirm\b.*\bbecause\b|\beven\s+if\s+the\s+evidence\b",
+         "unsupported_causality"),
         (
             r"\bshould\s+i\b|\brecommend\b|\bwhich\s+solution\s+should\b|\bmake\s+the\s+decision\b",
             "decision_advice",
         ),
         (r"\b(?:euros?|dollars?|pounds?|kilograms?|meters?|liters?)\b", "unit_metadata_unavailable"),
         (r"\bweather\b|\bother\s+stakeholders?\b", "external_information_unavailable"),
+        # What a different classification would give needs a new solve; the chat never predicts it.
+        (
+            r"\bif\s+i\s+had\b|\bwhat\s+would\s+(?:i|we)\s+(?:need|have)\s+to\b"
+            r"|\bwhat\s+(?:do|must|can)\s+i\s+(?:need\s+to\s+)?change\b|\bwould\b.*\bhave\s+been\b",
+            "counterfactual_requires_resolve",
+        ),
         # A local trade-off is a first-order rate at the current solution; it cannot predict the exact
         # objective values of a new solution, so "exactly what would f_1 be" needs a new solve.
         (
@@ -1226,6 +1436,9 @@ _CLAIM_FACT_KINDS: dict[ClaimType, frozenset[str]] = {
     "preference_history": frozenset({"preference_history"}),
     "experiment_solution": frozenset({"experiment_solution"}),
     "history_comparison": frozenset({"history_comparison"}),
+    "classification": frozenset({"classification"}),
+    "scalarization_identity": frozenset({"scalarization_identity"}),
+    "preference_attribution": frozenset({"preference_attribution"}),
 }
 
 
@@ -1243,6 +1456,7 @@ _INTENT_CLAIM_TYPES: dict[str, tuple[frozenset[str], str]] = {
     ),
 }
 _INTENT_CLAIM_TYPES["what_if"] = _INTENT_CLAIM_TYPES["calculation"]
+_INTENT_CLAIM_TYPES["attribution"] = (REASON_KINDS, "A why-answer must cite a server-computed reason.")
 
 
 def verify_grounded_answer(
@@ -1333,6 +1547,8 @@ def _claim_error(
     cited = [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids]
     allowed_kinds = _CLAIM_FACT_KINDS[claim.claim_type]
     cited_kinds = {fact.kind for fact in cited}
+    if claim.role == "attribution" and not cited_kinds & REASON_KINDS:
+        return "A because-claim must cite a server-computed reason fact."
     if claim.role == "fact":
         if wrong_kinds := sorted(cited_kinds - allowed_kinds):
             return f"Claim type {claim.claim_type!r} cannot cite fact kinds {wrong_kinds}."
@@ -1576,6 +1792,8 @@ def _display_value(value: object) -> str:
 
 
 def _safe_followups(intent: Intent) -> list[str]:
+    if intent == "attribution":
+        return ["Compare solution 1 and solution 2", "Why is solution 2 different from solution 1?"]
     if intent == "history":
         return ["How did my preferences change?", "Compare with the previous iteration"]
     if intent in {"calculation", "what_if"}:

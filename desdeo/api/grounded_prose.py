@@ -14,7 +14,8 @@ from typing import Any, Literal
 from desdeo.api.evidence import EvidenceFact
 
 ExplanationMode = Literal["template", "prose"]
-ClaimRole = Literal["fact", "interpretation", "guidance"]
+ClaimRole = Literal["fact", "interpretation", "guidance", "attribution"]
+"""attribution: a server-written reason ("because ...") that cites classification or subproblem facts."""
 EXPLANATION_MODE_ENV = "XNIMBUS_CHAT_EXPLANATION_MODE"
 
 
@@ -59,7 +60,7 @@ ROLE_RULES = (
 )
 
 _VIOLATIONS: list[tuple[str, re.Pattern[str]]] = [
-    ("causal claim", re.compile(r"\bbecause\b|\bdue\s+to\b|\bcaused?\b|\bthe\s+reason\b", re.IGNORECASE)),
+    ("causal claim", re.compile(r"\bdue\s+to\b|\bcaused?\b|\bthe\s+reason\b", re.IGNORECASE)),
     (
         "recommendation",
         re.compile(
@@ -73,6 +74,7 @@ _VIOLATIONS: list[tuple[str, re.Pattern[str]]] = [
         re.compile(r"\b(?:best|optimal)\s+(?:solution|choice|option|decision)\b|\bglobally\s+optimal\b", re.IGNORECASE),
     ),
     ("exact prediction", re.compile(r"\bexactly\b|\bwill\s+(?:be|become)\s+precisely\b", re.IGNORECASE)),
+    ("unsupported because-claim", re.compile(r"\bbecause\b", re.IGNORECASE)),
 ]
 _DIGIT = re.compile(r"(?<![A-Za-z_\d])\d")
 
@@ -80,6 +82,8 @@ _DIGIT = re.compile(r"(?<![A-Za-z_\d])\d")
 def prose_violation(text: str, role: str) -> str | None:
     """Return why a model-written sentence cannot be shown, or ``None`` when its wording is allowed."""
     for label, pattern in _VIOLATIONS:
+        if label == "unsupported because-claim" and role == "attribution":
+            continue  # attribution claims must cite reason facts instead (checked by the verifier)
         if pattern.search(text):
             return f"Sentence contains a {label} that the evidence cannot support."
     if role == "guidance" and _numbers_outside_index_phrases(text):

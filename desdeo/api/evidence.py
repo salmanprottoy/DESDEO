@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from desdeo.api.attribution import build_attribution_facts
 from desdeo.api.routers.xnimbus import (
     MULTIPLIER_TOL,
     SCALARIZATION_ORDER,
@@ -194,8 +195,13 @@ def build_evidence_context(
     solution_indices: list[int] | None = None,
     actual_solver: str | None = None,
     reference_point: dict[str, float] | None = None,
+    current_objectives: dict[str, float] | None = None,
 ) -> EvidenceContext:
-    """Build deterministic evidence for a state and its solver results."""
+    """Build deterministic evidence for a state and its solver results.
+
+    ``current_objectives`` is the solution the decision maker classified; with ``reference_point`` it lets
+    the server reconstruct the classification and give method-level reasons for why-questions.
+    """
     context = EvidenceContext(
         state_id=state_id,
         user_id=user_id,
@@ -394,6 +400,17 @@ def build_evidence_context(
                 )
             )
 
+    context.facts.extend(
+        build_attribution_facts(
+            state_id=state_id,
+            problem=problem,
+            current_objectives=current_objectives,
+            reference_point=reference_point,
+            solutions=[
+                (index, dict(result.optimal_objectives)) for index, result in zip(indices, solver_results, strict=True)
+            ],
+        )
+    )
     _append_comparison_facts(
         context,
         state_id=state_id,

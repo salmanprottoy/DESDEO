@@ -261,8 +261,8 @@ def test_mentioned_numbers_ignores_identifiers() -> None:
 @pytest.mark.parametrize(
     ("message", "intent"),
     [
-        ("Why did f_1 improve?", "explanation"),
-        ("Why does this solution save more money?", "explanation"),
+        ("Why did f_1 improve?", "attribution"),
+        ("Why does this solution save more money?", "attribution"),
         ("Which objective is worst here?", "explanation"),
         ("Is f_1 maximized or minimized?", "explanation"),
         ("Tell me about solution 2", "explanation"),
@@ -273,7 +273,7 @@ def test_mentioned_numbers_ignores_identifiers() -> None:
         ("What would reducing f_3 cost in f_1?", "calculation"),
         ("How much f_2 do I give up for f_1?", "calculation"),
         ("Can f_1 improve at the expense of f_2?", "calculation"),
-        ("Why did f_1 improve?", "explanation"),
+        ("Why did f_1 improve?", "attribution"),
         ("Run me through the objective values", "explanation"),
         ("Save me some time: what are the objective values?", "explanation"),
         ("Run through the objective values", "explanation"),

@@ -1602,7 +1602,13 @@ export interface components {
              * @description Must exactly match the kind of every cited evidence fact.
              * @enum {string}
              */
-            claim_type: "objective_value" | "variable_value" | "problem_context" | "preference" | "solver_status" | "lagrange_multiplier" | "tradeoff" | "active_objective" | "explanation_availability" | "comparison" | "experiment_summary" | "iteration" | "preference_history" | "experiment_solution" | "history_comparison";
+            claim_type: "objective_value" | "variable_value" | "problem_context" | "preference" | "solver_status" | "lagrange_multiplier" | "tradeoff" | "active_objective" | "explanation_availability" | "comparison" | "experiment_summary" | "iteration" | "preference_history" | "experiment_solution" | "history_comparison" | "classification" | "scalarization_identity" | "preference_attribution";
+            /**
+             * Role
+             * @default fact
+             * @enum {string}
+             */
+            role?: "fact" | "interpretation" | "guidance" | "attribution";
             /**
              * Evidence Ids
              * @description Stable IDs copied verbatim from the supplied evidence JSON.
@@ -1739,7 +1745,7 @@ export interface components {
              * Intent
              * @enum {string}
              */
-            intent: "explanation" | "comparison" | "calculation" | "what_if" | "history" | "action" | "unsupported";
+            intent: "explanation" | "comparison" | "calculation" | "what_if" | "history" | "attribution" | "action" | "unsupported";
             /** Verified */
             verified: boolean;
             /** Conversation Id */
