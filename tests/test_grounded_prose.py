@@ -148,7 +148,7 @@ def test_template_mode_keeps_server_rendering_and_ignores_interpretations() -> N
     outcome = _respond(_Client(_answer(GOOD_FACT)), message="What are RFish and WQBorder now?", mode="template")
 
     assert outcome.status == "verified"
-    assert "Objective f_2 (WQBorder) is 2.956" in outcome.answer.answer
+    assert "WQBorder is 2.96" in outcome.answer.answer
     assert GOOD_FACT["text"] not in outcome.answer.answer
 
 

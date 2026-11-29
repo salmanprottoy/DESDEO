@@ -46,7 +46,7 @@ class FakeClient:
         self.prompts.append(prompt)
         if self.fail:
             raise DeepSeekProviderError("boom")
-        facts = json.loads(prompt.split("Evidence JSON:\n", 1)[1])
+        facts, _ = json.JSONDecoder().raw_decode(prompt.split("Evidence JSON:\n", 1)[1])
         fact = next(f for f in facts if f["kind"] == "objective_value" and f["source"]["solution_index"] == 0)
         value = 123.456 if self.fabricate else fact["value"]["value"]
         text = f"{fact['value']['symbol']} is {value:.3f}."
@@ -77,7 +77,7 @@ class HistoryClient:
     def generate(self, *, prompt: str, profile: ModelProfile) -> ModelGeneration:
         """Return a claim citing the first deterministic history comparison."""
         self.prompts.append(prompt)
-        facts = json.loads(prompt.split("Evidence JSON:\n", 1)[1])
+        facts, _ = json.JSONDecoder().raw_decode(prompt.split("Evidence JSON:\n", 1)[1])
         fact = next(item for item in facts if item["kind"] == "history_comparison")
         return ModelGeneration(
             answer=GroundedAnswer(
@@ -136,7 +136,7 @@ def test_chat_returns_verified_answer_with_cited_evidence(
     messages = session_and_user["session"].exec(select(ChatMessage)).all()
     audit = messages[-1].model_answer_json["audit"]
     assert audit["provider"] == "fake"
-    assert audit["prompt_version"] == "xnimbus-grounded-v10"
+    assert audit["prompt_version"] == "xnimbus-grounded-v13"
     assert audit["fact_sheet_hash"]
     assert audit["cited_evidence_ids"] == data["claims"][0]["evidence_ids"]
 

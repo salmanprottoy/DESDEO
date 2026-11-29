@@ -310,7 +310,7 @@ def test_service_returns_computed_fallback_without_provider() -> None:
 
     assert outcome.status == "fallback"
     assert outcome.answer.uncertainty == "partial"
-    assert outcome.answer.claims[0].text == "Objective f_1 is 0.3333 for solution 1."
+    assert outcome.answer.claims[0].text == "In solution 1, f_1 is 0.333."
 
 
 def test_service_blocks_actions_without_calling_the_model() -> None:
@@ -332,7 +332,7 @@ def test_service_retries_then_uses_computed_fallback_and_keeps_raw_output() -> N
     outcome = GroundedChatService(client=client).respond("What is f_1?", context=_context(), profile=_profile())
 
     assert outcome.status == "fallback"
-    assert outcome.answer.claims[0].text == "Objective f_1 is 0.3333 for solution 1."
+    assert outcome.answer.claims[0].text == "In solution 1, f_1 is 0.333."
     assert outcome.model_answer == bad
     assert "unsupported numbers" in (outcome.reason or "")
     assert len(client.prompts) == 2
@@ -366,7 +366,7 @@ def test_service_maps_uncertainty_to_status(uncertainty: str, status: str) -> No
 
     assert outcome.status == status
     assert outcome.cited_evidence_ids == [F1]
-    assert outcome.answer.answer == "Objective f_1 is 0.3333 for solution 1."
+    assert outcome.answer.answer == "In solution 1, f_1 is 0.333."
 
 
 def test_service_reports_model_abstention() -> None:
@@ -396,7 +396,7 @@ def test_service_renders_verified_claims_marked_insufficient_as_partial() -> Non
 
     assert outcome.status == "partial"
     assert outcome.answer.uncertainty == "partial"
-    assert outcome.answer.answer == "Objective f_1 is 0.3333 for solution 1."
+    assert outcome.answer.answer == "In solution 1, f_1 is 0.333."
     assert "caused" not in outcome.answer.answer
     assert outcome.model_answer is not None
     assert outcome.model_answer.uncertainty == "insufficient"
@@ -459,7 +459,7 @@ def test_service_never_displays_fabricated_model_prose() -> None:
     )
 
     assert outcome.status == "verified"
-    assert outcome.answer.answer == "Objective f_1 is 0.3333 for solution 1."
+    assert outcome.answer.answer == "In solution 1, f_1 is 0.333."
     assert "moon" not in outcome.answer.answer
 
 
@@ -508,7 +508,7 @@ def test_comparison_answer_uses_server_computed_difference() -> None:
     )
 
     assert outcome.status == "verified"
-    assert "server-computed second-minus-first difference is 1.0" in outcome.answer.answer
+    assert "(a change of +1.00), so solution 2 is better" in outcome.answer.answer
     assert "solution 2 is better" in outcome.answer.answer
 
 
@@ -523,7 +523,7 @@ def test_model_abstention_uses_deterministic_comparison_fallback() -> None:
     )
 
     assert outcome.status == "fallback"
-    assert "server-computed second-minus-first difference is 1.0" in outcome.answer.answer
+    assert "(a change of +1.00), so solution 2 is better" in outcome.answer.answer
 
 
 def test_server_renderer_deduplicates_identical_verified_claims() -> None:
@@ -555,7 +555,7 @@ def test_server_renderer_deduplicates_identical_verified_claims() -> None:
 
     assert outcome.status == "verified"
     assert len(outcome.answer.claims) == 1
-    assert outcome.answer.answer.count("read-only decision experiment") == 1
+    assert outcome.answer.answer.count("This session has") == 1
 
 
 def test_wrong_metadata_claim_type_uses_deterministic_problem_fallback() -> None:
@@ -572,7 +572,7 @@ def test_wrong_metadata_claim_type_uses_deterministic_problem_fallback() -> None
     )
 
     assert outcome.status == "fallback"
-    assert "ideal 1.0, nadir 5.0" in outcome.answer.answer
+    assert "ideal 1.00, nadir 5.00" in outcome.answer.answer
 
 
 def test_previous_iteration_question_abstains_without_calling_model() -> None:
@@ -600,7 +600,7 @@ def test_experiment_history_comparison_uses_deterministic_fallback() -> None:
 
     assert outcome.status == "fallback"
     assert outcome.intent == "history"
-    assert "selected-minus-other" in outcome.answer.answer
+    assert "this solution minus the other" in outcome.answer.answer
     assert "f_1" in outcome.answer.answer
 
 
@@ -614,7 +614,7 @@ def test_preference_history_uses_recorded_dm_inputs() -> None:
 
     assert outcome.status == "fallback"
     assert outcome.intent == "history"
-    assert "aspiration_levels" in outcome.answer.answer
+    assert "aspiration levels to f_1 5.50" in outcome.answer.answer
 
 
 def test_previous_iteration_solution_returns_stored_historical_result() -> None:
@@ -628,7 +628,7 @@ def test_previous_iteration_solution_returns_stored_historical_result() -> None:
     assert outcome.status == "fallback"
     assert outcome.intent == "history"
     assert outcome.answer.claims[0].claim_type == "experiment_solution"
-    assert "objective values f_1 = 5.0." in outcome.answer.answer
+    assert "solution 1 had f_1 5.00." in outcome.answer.answer
 
 
 def test_missing_tradeoff_is_a_computed_abstention_not_an_answer() -> None:
@@ -655,7 +655,7 @@ def test_missing_tradeoff_is_a_computed_abstention_not_an_answer() -> None:
 
     assert outcome.status == "abstained"
     assert outcome.answer.claims[0].claim_type == "explanation_availability"
-    assert "no_reliable_tradeoffs" in outcome.answer.answer
+    assert "no reliable trade-off estimates" in outcome.answer.answer
 
 
 def test_model_cannot_mark_unavailable_explanation_as_verified() -> None:
@@ -731,7 +731,7 @@ def test_unavailable_tradeoffs_as_context_do_not_turn_a_factual_answer_into_abst
     )
 
     assert outcome.status == "verified"
-    assert "The computed active objectives are f_1." in outcome.answer.answer
+    assert "the active objective is f_1." in outcome.answer.answer
 
 
 def test_prompt_contains_history_focus_and_evidence() -> None:
@@ -836,7 +836,7 @@ def test_tradeoff_questions_abstain_without_a_model_call_when_xnimbus_marks_trad
 
     assert outcome.status == "abstained"
     assert outcome.cited_evidence_ids == ["availability"]
-    assert outcome.answer.answer.startswith("Computed abstention")
+    assert outcome.answer.answer.startswith("The chat has no reliable trade-off estimates")
 
 
 def test_raw_multiplier_requests_are_still_answered_when_tradeoffs_are_unavailable() -> None:
@@ -918,7 +918,7 @@ def test_active_objectives_are_rendered_with_their_names() -> None:
     )
 
     assert outcome.status == "verified"
-    assert "The computed active objectives are f_3 (ROI city)." in outcome.answer.answer
+    assert "the active objective is ROI city." in outcome.answer.answer
 
 
 def _named_claim(claim_type: str, fact: EvidenceFact) -> str:
@@ -935,13 +935,13 @@ def _named_claim(claim_type: str, fact: EvidenceFact) -> str:
             "objective_value",
             "objective_value",
             {"symbol": "f_2", "name": "DO municipality", "value": 6.5},
-            "Objective f_2 (DO municipality) is 6.5 for solution 1.",
+            "In solution 1, DO municipality is 6.50.",
         ),
         (
             "lagrange_multiplier",
             "lagrange_multiplier",
             {"symbol": "f_2", "name": "DO municipality", "value": -1.0, "reliable_for_tradeoffs": True},
-            "The multiplier for f_2 (DO municipality) at solution 1 is -1.0",
+            "the Lagrange multipliers are DO municipality -1.00",
         ),
         (
             "tradeoff",
@@ -953,7 +953,7 @@ def _named_claim(claim_type: str, fact: EvidenceFact) -> str:
                 "column_name": "DO municipality",
                 "value": 0.5,
             },
-            "[f_1 (DO city)][f_2 (DO municipality)] is 0.5",
+            "DO city against DO municipality 0.5",
         ),
         (
             "comparison",
@@ -968,7 +968,7 @@ def _named_claim(claim_type: str, fact: EvidenceFact) -> str:
                 "delta_second_minus_first": 0.5,
                 "better_solution_index": 1,
             },
-            "For objective f_2 (DO municipality), solution 1 is 6.0",
+            "DO municipality is 6.00 in solution 1",
         ),
         (
             "experiment_solution",
@@ -980,7 +980,7 @@ def _named_claim(claim_type: str, fact: EvidenceFact) -> str:
                 "objective_values": {"f_1": 4.0, "f_2": 6.5},
                 "objective_names": {"f_1": "DO city", "f_2": "DO municipality"},
             },
-            "has objective values f_1 (DO city) = 4.0, f_2 (DO municipality) = 6.5.",
+            "solution 1 had DO city 4.00 and DO municipality 6.50.",
         ),
         (
             "history_comparison",
@@ -995,7 +995,7 @@ def _named_claim(claim_type: str, fact: EvidenceFact) -> str:
                 "equal_objectives": [],
                 "objective_names": {"f_1": "DO city"},
             },
-            "deltas are f_1 (DO city) = 0.25. The selected solution is better on f_1 (DO city), worse on none",
+            "this solution is better on DO city (+0.25)",
         ),
     ],
 )

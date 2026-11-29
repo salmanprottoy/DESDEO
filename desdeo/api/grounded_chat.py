@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from desdeo.api import fact_text
 from desdeo.api.attribution import (
     REASON_KINDS,
     attribution_facts,
@@ -309,7 +310,13 @@ class GroundedChatService:
             # XNIMBUS itself reports no reliable trade-offs here, so true but unrelated facts (raw multipliers,
             # problem context) must not be presented as an answer. Decided before, and independent of, the model.
             availability = _focused_facts(context, focus_solution_index, {"explanation_availability"})
-            return _render_fallback(intent, "explanation_availability", availability[:1], TRADEOFFS_UNAVAILABLE_REASON)
+            return _render_fallback(
+                intent,
+                "explanation_availability",
+                availability[:1],
+                TRADEOFFS_UNAVAILABLE_REASON,
+                all_facts=context.facts,
+            )
         if (
             self._mode == "template"
             and intent == "calculation"
@@ -563,7 +570,7 @@ def _comparison_fallback(
         for fact in context.facts
         if fact.kind == "comparison" and (requested_symbol is None or fact.value.get("symbol") == requested_symbol)
     ]
-    return _render_fallback("comparison", "comparison", facts, reason) if facts else None
+    return _render_fallback("comparison", "comparison", facts, reason, all_facts=context.facts) if facts else None
 
 
 def _calculation_fallback(
@@ -578,10 +585,10 @@ def _calculation_fallback(
     if re.search(r"\bmultipliers?\b", message, re.IGNORECASE):
         multipliers = _focused_facts(context, focus_solution_index, {"lagrange_multiplier"})
         if multipliers:
-            return _render_fallback(intent, "lagrange_multiplier", multipliers, reason)
+            return _render_fallback(intent, "lagrange_multiplier", multipliers, reason, all_facts=context.facts)
     facts = _focused_facts(context, focus_solution_index, {"tradeoff"})
     if pair_fact := _tradeoff_pair_fact(message, context, focus_solution_index):
-        return _render_fallback(intent, "tradeoff", [pair_fact], reason)
+        return _render_fallback(intent, "tradeoff", [pair_fact], reason, all_facts=context.facts)
     if requested_symbol is not None:
         facts = [
             fact
@@ -589,9 +596,19 @@ def _calculation_fallback(
             if requested_symbol in {fact.value.get("row_symbol"), fact.value.get("column_symbol")}
         ]
     if facts:
-        return _render_fallback(intent, "tradeoff", facts, reason)
+        return _render_fallback(intent, "tradeoff", facts, reason, all_facts=context.facts)
     availability = _focused_facts(context, focus_solution_index, {"explanation_availability"})
-    return _render_fallback(intent, "explanation_availability", availability[:1], reason) if availability else None
+    return (
+        _render_fallback(
+            intent,
+            "explanation_availability",
+            availability[:1],
+            reason,
+            all_facts=context.facts,
+        )
+        if availability
+        else None
+    )
 
 
 def _explanation_fallback(
@@ -608,7 +625,17 @@ def _explanation_fallback(
     for pattern, claim_type, fact_kind in global_rules:
         if re.search(pattern, message, re.IGNORECASE):
             facts = [fact for fact in context.facts if fact.kind == fact_kind]
-            return _render_fallback("explanation", claim_type, facts[:1], reason) if facts else None
+            return (
+                _render_fallback(
+                    "explanation",
+                    claim_type,
+                    facts[:1],
+                    reason,
+                    all_facts=context.facts,
+                )
+                if facts
+                else None
+            )
 
     focused_rules: list[tuple[str, ClaimType, str]] = [
         (r"\bactive\b", "active_objective", "active_objective"),
@@ -617,7 +644,17 @@ def _explanation_fallback(
     for pattern, claim_type, fact_kind in focused_rules:
         if re.search(pattern, message, re.IGNORECASE):
             facts = _focused_facts(context, focus_solution_index, {fact_kind})
-            return _render_fallback("explanation", claim_type, facts, reason) if facts else None
+            return (
+                _render_fallback(
+                    "explanation",
+                    claim_type,
+                    facts,
+                    reason,
+                    all_facts=context.facts,
+                )
+                if facts
+                else None
+            )
 
     objective_question = requested_symbol is not None or re.search(
         r"\bobjective\s+values?\b|\bvalue\s+of\s+(?:the\s+)?(?:first|second|third|fourth)\s+objective\b",
@@ -629,7 +666,7 @@ def _explanation_fallback(
     facts = _focused_facts(context, focus_solution_index, {"objective_value"})
     if requested_symbol is not None:
         facts = [fact for fact in facts if fact.value.get("symbol") == requested_symbol]
-    return _render_fallback("explanation", "objective_value", facts, reason) if facts else None
+    return _render_fallback("explanation", "objective_value", facts, reason, all_facts=context.facts) if facts else None
 
 
 def _history_fallback(
@@ -639,7 +676,17 @@ def _history_fallback(
 ) -> ChatOutcome | None:
     if re.search(r"\bpreference|aspiration|reference point", message, re.IGNORECASE):
         facts = [fact for fact in context.facts if fact.kind == "preference_history"]
-        return _render_fallback("history", "preference_history", facts, reason) if facts else None
+        return (
+            _render_fallback(
+                "history",
+                "preference_history",
+                facts,
+                reason,
+                all_facts=context.facts,
+            )
+            if facts
+            else None
+        )
     if (
         re.search(r"\b(?:previous|last|earlier)\s+(?:iteration|round|state)\b", message, re.IGNORECASE)
         and re.search(r"\bsolution\b", message, re.IGNORECASE)
@@ -647,15 +694,25 @@ def _history_fallback(
     ):
         facts = _previous_solution_facts(context, message)
         if facts:
-            return _render_fallback("history", "experiment_solution", facts, reason)
+            return _render_fallback("history", "experiment_solution", facts, reason, all_facts=context.facts)
     if re.search(r"\bcompar|\bdiffer|\bprevious|\blast|\bearlier", message, re.IGNORECASE):
         facts = [fact for fact in context.facts if fact.kind == "history_comparison"]
-        return _render_fallback("history", "history_comparison", facts, reason) if facts else None
+        return (
+            _render_fallback(
+                "history",
+                "history_comparison",
+                facts,
+                reason,
+                all_facts=context.facts,
+            )
+            if facts
+            else None
+        )
     summary = [fact for fact in context.facts if fact.kind == "experiment_summary"]
     if summary:
-        return _render_fallback("history", "experiment_summary", summary[:1], reason)
+        return _render_fallback("history", "experiment_summary", summary[:1], reason, all_facts=context.facts)
     iterations = [fact for fact in context.facts if fact.kind == "iteration"]
-    return _render_fallback("history", "iteration", iterations, reason) if iterations else None
+    return _render_fallback("history", "iteration", iterations, reason, all_facts=context.facts) if iterations else None
 
 
 def _previous_solution_facts(context: EvidenceContext, message: str) -> list[EvidenceFact]:
@@ -1226,23 +1283,22 @@ def _render_fallback(
     claim_type: ClaimType,
     facts: list[EvidenceFact],
     reason: str,
+    *,
+    all_facts: Iterable[EvidenceFact] = (),
 ) -> ChatOutcome:
-    """Render a deterministic fallback from preselected evidence facts."""
+    """Render a deterministic fallback from preselected evidence facts (``all_facts`` supplies the names)."""
     claim = AnswerClaim(
         text="",
         claim_type=claim_type,
         evidence_ids=[fact.evidence_id for fact in facts],
     )
-    rendered_claim = _render_claim(claim, facts)
+    rendered_claim = _render_claim(claim, facts, all_facts)
     is_computed_abstention = claim_type == "explanation_availability" and all(
         fact.value.get("available") is False for fact in facts
     )
     answer = GroundedAnswer(
-        answer=(
-            "Computed abstention: " + rendered_claim
-            if is_computed_abstention
-            else "Computed fallback (model output withheld): " + rendered_claim
-        ),
+        # The status label in the chat already says the answer is computed, so the text needs no prefix.
+        answer=rendered_claim,
         claims=[claim.model_copy(update={"text": rendered_claim})],
         uncertainty="insufficient" if is_computed_abstention else "partial",
         follow_up_questions=_safe_followups(intent),
@@ -1886,9 +1942,12 @@ def render_verified_answer(answer: GroundedAnswer, context: EvidenceContext, *, 
         if identity in seen_claims:
             continue
         seen_claims.add(identity)
-        facts = [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids]
-        text = _render_claim(claim, facts)
-        rendered_claims.append(claim.model_copy(update={"text": text}))
+        cited = [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids]
+        shown, facts = _complete_active_list(claim, cited, context)
+        text = _render_claim(shown, facts, context.facts)
+        if any(previous.text == text for previous in rendered_claims):
+            continue
+        rendered_claims.append(shown.model_copy(update={"text": text}))
     return GroundedAnswer(
         answer=" ".join(claim.text for claim in rendered_claims),
         claims=rendered_claims,
@@ -1897,181 +1956,26 @@ def render_verified_answer(answer: GroundedAnswer, context: EvidenceContext, *, 
     )
 
 
-def _render_claim(claim: AnswerClaim, facts: list[EvidenceFact]) -> str:
-    if claim.claim_type in {"objective_value", "variable_value"}:
-        label = "Objective" if claim.claim_type == "objective_value" else "Variable"
-        return "; ".join(
-            f"{label} {_objective_label(fact)} is {_display_value(fact.value.get('value'))}"
-            f" for {_solution_label(fact)}."
-            for fact in facts
-        )
-    if claim.claim_type == "comparison":
-        return "; ".join(_render_comparison_fact(fact) for fact in facts)
-    if claim.claim_type == "problem_context":
-        objectives = facts[0].value.get("objectives", [])
-        rendered = []
-        for objective in objectives if isinstance(objectives, list) else []:
-            if not isinstance(objective, dict):
-                continue
-            direction = "maximize" if objective.get("maximize") else "minimize"
-            rendered.append(
-                f"{objective.get('symbol')} ({objective.get('name')}): {direction}, "
-                f"ideal {_display_value(objective.get('ideal'))}, nadir {_display_value(objective.get('nadir'))}"
-            )
-        return "Problem objectives: " + "; ".join(rendered) + "."
-    if claim.claim_type == "preference":
-        return "Recorded preference: " + _display_value(facts[0].value) + "."
-    if claim.claim_type == "solver_status":
-        return "; ".join(
-            f"For {_solution_label(fact)}, solver success is {str(fact.value.get('success')).lower()} "
-            f"with message {_display_value(fact.value.get('message'))}."
-            for fact in facts
-        )
-    if claim.claim_type == "lagrange_multiplier":
-        return "; ".join(
-            f"The multiplier for {_objective_label(fact)} at {_solution_label(fact)} is "
-            f"{_display_value(fact.value.get('value'))}; reliable for ratios: "
-            f"{str(fact.value.get('reliable_for_tradeoffs')).lower()}."
-            for fact in facts
-        )
-    if claim.claim_type == "tradeoff":
-        return "; ".join(
-            f"The raw local trade-off matrix entry "
-            f"[{_named(fact.value.get('row_symbol'), fact.value.get('row_name'))}]"
-            f"[{_named(fact.value.get('column_symbol'), fact.value.get('column_name'))}] "
-            f"is {_display_value(fact.value.get('value'))}, computed as "
-            "-lambda_column/lambda_row. It is not interpreted as an improvement cost until the convention "
-            "has been validated."
-            for fact in facts
-        )
-    if claim.claim_type == "active_objective":
-        symbols = ", ".join(_objective_label(fact) for fact in facts)
-        return f"The computed active objectives are {symbols}."
-    if claim.claim_type == "explanation_availability":
-        fact = facts[0]
-        return (
-            f"Trade-off explanations available for {_solution_label(fact)}: "
-            f"{str(fact.value.get('available')).lower()}; reason: {fact.value.get('reason')}."
-        )
-    if claim.claim_type in {
-        "experiment_summary",
-        "iteration",
-        "preference_history",
-        "experiment_solution",
-        "history_comparison",
-    }:
-        return _render_experiment_claim(claim.claim_type, facts)
-    raise ValueError(f"Unsupported claim type: {claim.claim_type}")
+def _complete_active_list(
+    claim: AnswerClaim, facts: list[EvidenceFact], context: EvidenceContext
+) -> tuple[AnswerClaim, list[EvidenceFact]]:
+    """A partial list of active objectives reads as the whole list, so cite every one of those solutions."""
+    if claim.claim_type != "active_objective":
+        return claim, facts
+    solutions = {fact.source.get("solution_index") for fact in facts}
+    complete = [
+        fact
+        for fact in context.facts
+        if fact.kind == "active_objective" and fact.source.get("solution_index") in solutions
+    ]
+    return claim.model_copy(update={"evidence_ids": [fact.evidence_id for fact in complete]}), complete
 
 
-def _named(symbol: object, name: object) -> str:
-    """Render an objective as its symbol, followed by its problem name when the evidence carries one."""
-    text = str(symbol)
-    return f"{text} ({name})" if isinstance(name, str) and name and name != text else text
-
-
-def _objective_label(fact: EvidenceFact) -> str:
-    """Render the objective of a single-objective fact with its name."""
-    return _named(fact.value.get("symbol"), fact.value.get("name"))
-
-
-def _objective_mapping(values: object, names: object) -> str:
-    """Render a symbol-to-number mapping as named objectives, e.g. ``f_1 (DO city) = 4.0``."""
-    if not isinstance(values, dict):
-        return _display_value(values)
-    lookup = names if isinstance(names, dict) else {}
-    rendered = [f"{_named(symbol, lookup.get(symbol))} = {_display_value(value)}" for symbol, value in values.items()]
-    return ", ".join(rendered) if rendered else "none"
-
-
-def _objective_list(symbols: object, names: object) -> str:
-    """Render a list of objective symbols with their names."""
-    if not isinstance(symbols, list):
-        return _display_value(symbols)
-    lookup = names if isinstance(names, dict) else {}
-    return ", ".join(_named(symbol, lookup.get(symbol)) for symbol in symbols) if symbols else "none"
-
-
-def _render_comparison_fact(fact: EvidenceFact) -> str:
-    """Render one precomputed same-objective comparison without model arithmetic."""
-    value = fact.value
-    first_index = value.get("first_solution_index")
-    second_index = value.get("second_solution_index")
-    better_index = value.get("better_solution_index")
-    if not isinstance(first_index, int) or not isinstance(second_index, int):
-        raise TypeError("Comparison evidence is missing solution indices.")
-    if better_index is not None and not isinstance(better_index, int):
-        raise TypeError("Comparison evidence has an invalid better-solution index.")
-    better_text = (
-        "the recorded values are equal"
-        if better_index is None
-        else f"solution {better_index + 1} is better for this objective"
-    )
-    return (
-        f"For objective {_objective_label(fact)}, solution {first_index + 1} is "
-        f"{_display_value(value.get('first_value'))} and solution {second_index + 1} is "
-        f"{_display_value(value.get('second_value'))}; the server-computed second-minus-first difference is "
-        f"{_display_value(value.get('delta_second_minus_first'))}, and {better_text}."
-    )
-
-
-def _render_experiment_claim(claim_type: ClaimType, facts: list[EvidenceFact]) -> str:
-    """Render experiment-wide facts without allowing model-authored prose through."""
-    if claim_type == "experiment_summary":
-        value = facts[0].value
-        return (
-            f"This read-only decision experiment contains {value.get('state_count')} stored states and "
-            f"{value.get('solution_count')} solver-generated solutions. The selected context is state "
-            f"{value.get('selected_state_id')}, solution {int(value.get('selected_solution_index', 0)) + 1}."
-        )
-    if claim_type == "iteration":
-        return "; ".join(
-            f"Experiment step {fact.value.get('sequence')} is state {fact.value.get('state_id')} "
-            f"({fact.value.get('kind')}) with {fact.value.get('solution_count')} stored solutions; "
-            f"on selected lineage: {str(fact.value.get('on_selected_lineage')).lower()}."
-            for fact in facts
-        )
-    if claim_type == "preference_history":
-        return "; ".join(
-            f"At experiment step {fact.value.get('sequence')} (state {fact.value.get('state_id')}), "
-            f"the DM provided {_display_value(fact.value.get('preference'))}."
-            for fact in facts
-        )
-    if claim_type == "experiment_solution":
-        return "; ".join(
-            f"Experiment step {fact.value.get('sequence')}, state {fact.value.get('state_id')}, "
-            f"solution {int(fact.value.get('solution_index', 0)) + 1} has objective values "
-            f"{_objective_mapping(fact.value.get('objective_values'), fact.value.get('objective_names'))}."
-            for fact in facts
-        )
-    return "; ".join(_render_history_comparison(fact) for fact in facts)
-
-
-def _render_history_comparison(fact: EvidenceFact) -> str:
-    """Render a selected-vs-historical solution comparison computed by the server."""
-    value = fact.value
-    names = value.get("objective_names")
-    return (
-        f"Compared with experiment step {value.get('other_sequence')} state {value.get('other_state_id')} "
-        f"solution {int(value.get('other_solution_index', 0)) + 1}, the selected-minus-other objective "
-        f"deltas are {_objective_mapping(value.get('objective_deltas_selected_minus_other'), names)}. "
-        f"The selected solution is better on {_objective_list(value.get('selected_better_objectives'), names)}, "
-        f"worse on {_objective_list(value.get('selected_worse_objectives'), names)}, and equal on "
-        f"{_objective_list(value.get('equal_objectives'), names)}."
-    )
-
-
-def _solution_label(fact: EvidenceFact) -> str:
-    index = fact.source.get("solution_index")
-    return f"solution {index + 1}" if isinstance(index, int) else "the selected state"
-
-
-def _display_value(value: object) -> str:
-    if isinstance(value, float):
-        return repr(value)
-    if isinstance(value, str):
-        return json.dumps(value)
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+def _render_claim(claim: AnswerClaim, facts: list[EvidenceFact], all_facts: Iterable[EvidenceFact] = ()) -> str:
+    """Plain-language sentences for one claim, from its cited facts (``all_facts`` supplies the names)."""
+    if (text := fact_text.render(claim.claim_type, facts, all_facts)) is None:
+        raise ValueError(f"Unsupported claim type: {claim.claim_type}")
+    return text
 
 
 def _safe_followups(intent: Intent) -> list[str]:
