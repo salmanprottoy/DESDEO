@@ -33,7 +33,7 @@ else
 fi
 QUEUE_TIMEOUT=${QUEUE_TIMEOUT:-1200}
 HOURS=${HOURS:-4}
-HOST=${HOST:-roihu-gpu.csc.fi}
+HOST=${ROIHU_HOST:-roihu-gpu.csc.fi}  # not $HOST: zsh sets that to this Mac's name
 
 say() { printf '\033[1m[demo]\033[0m %s\n' "$*"; }
 fail() {

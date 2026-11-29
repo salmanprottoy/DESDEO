@@ -821,6 +821,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/method/xnimbus/chat/models/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Chat Model
+         * @description Load the selected self-hosted model into GPU memory and unload the others (CSC Roihu).
+         */
+        post: operations["activate_chat_model_method_xnimbus_chat_models_activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/method/xnimbus/chat": {
         parameters: {
             query?: never;
@@ -2599,6 +2619,26 @@ export interface components {
             models: components["schemas"]["ModelProfile"][];
             /** Default Profile Id */
             default_profile_id?: string | null;
+        };
+        /**
+         * ModelActivationRequest
+         * @description The model the decision maker just selected.
+         */
+        ModelActivationRequest: {
+            /** Model Profile Id */
+            model_profile_id: string;
+        };
+        /**
+         * ModelActivationResponse
+         * @description Whether the selected model is ready on its server.
+         */
+        ModelActivationResponse: {
+            /** Profile Id */
+            profile_id: string;
+            /** Loaded */
+            loaded: boolean;
+            /** On Demand */
+            on_demand: boolean;
         };
         /**
          * ModelProfile
@@ -5015,6 +5055,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelCatalogResponse"];
+                };
+            };
+        };
+    };
+    activate_chat_model_method_xnimbus_chat_models_activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelActivationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelActivationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

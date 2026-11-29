@@ -190,7 +190,7 @@ def _model_ids(prefix: str) -> list[str]:
     return list(dict.fromkeys(model.strip() for model in raw.split(",") if model.strip()))
 
 
-def _local_endpoints() -> dict[str, str]:
+def local_endpoints() -> dict[str, str]:
     """Per-model base URLs from ``XNIMBUS_LOCAL_ENDPOINTS="name=url,name=url"`` (one vLLM server per model)."""
     raw = os.environ.get("XNIMBUS_LOCAL_ENDPOINTS", "")
     pairs = (entry.split("=", 1) for entry in raw.split(",") if "=" in entry)
@@ -201,7 +201,7 @@ def _build_client(profile: ModelProfile) -> GroundedLLMClient:
     if profile.provider == "local":
         return OpenAICompatibleClient(
             api_key=os.environ.get("XNIMBUS_LOCAL_API_KEY", "ollama"),
-            base_url=_local_endpoints().get(profile.model_id)
+            base_url=local_endpoints().get(profile.model_id)
             or os.environ.get("XNIMBUS_LOCAL_BASE_URL", LOCAL_BASE_URL),
             timeout_seconds=float(profile.decoding_parameters["timeout_seconds"]),
         )

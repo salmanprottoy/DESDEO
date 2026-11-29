@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
 	chatModels: vi.fn(),
-	chat: vi.fn()
+	chat: vi.fn(),
+	activate: vi.fn()
 }));
 
 // GUI_XNIMBUS talks to the API through the openapi-fetch client in $lib/api/client.
@@ -14,6 +15,7 @@ vi.mock('$lib/api/client', () => ({
 			return api.chatModels();
 		},
 		POST: (path: string, init: { body: unknown }) => {
+			if (path === '/method/xnimbus/chat/models/activate') return api.activate(init.body);
 			if (path !== '/method/xnimbus/chat') throw new Error(`unexpected POST ${path}`);
 			return api.chat(init.body);
 		}
@@ -133,6 +135,45 @@ describe('XNimbusChat', () => {
 			await screen.findByText('Runs on CSC Roihu; evidence is not sent to any third party.')
 		).toBeTruthy();
 		expect(screen.queryByRole('checkbox')).toBeNull();
+	});
+
+	it('loads a selected Roihu model before questions can be asked', async () => {
+		api.chatModels.mockResolvedValue(
+			ok({
+				models: ['qwen3.5-9b', 'gemma4-12b'].map((model) => ({
+					profile_id: `local:${model}`,
+					label: `CSC Roihu · ${model}`,
+					provider: 'local',
+					model_id: model,
+					deployment: 'local',
+					capabilities: [],
+					host: 'CSC Roihu'
+				})),
+				default_profile_id: 'local:qwen3.5-9b'
+			})
+		);
+		let finishLoading: (value: unknown) => void = () => {};
+		api.activate.mockReturnValue(new Promise((resolve) => (finishLoading = resolve)));
+		render(XNimbusChat, { problemId: 7, stateId: 42, solutionIndex: 2 });
+
+		const modelSelect = await screen.findByLabelText<HTMLSelectElement>('Language model');
+		await waitFor(() => expect(modelSelect.options.length).toBe(3));
+		await fireEvent.change(modelSelect, { target: { value: 'local:gemma4-12b' } });
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'What is f_1?' }
+		});
+
+		expect(api.activate).toHaveBeenCalledWith({ model_profile_id: 'local:gemma4-12b' });
+		expect(
+			await screen.findByText(/Loading CSC Roihu · gemma4-12b into GPU memory/)
+		).toBeTruthy();
+		const askButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Ask' });
+		expect(askButton.disabled).toBe(true);
+		expect(modelSelect.disabled).toBe(true);
+
+		finishLoading(ok({ profile_id: 'local:gemma4-12b', loaded: true, on_demand: true }));
+		await waitFor(() => expect(askButton.disabled).toBe(false));
+		expect(screen.queryByText(/into GPU memory/)).toBeNull();
 	});
 
 	it('shows the API error detail when the chat request fails', async () => {

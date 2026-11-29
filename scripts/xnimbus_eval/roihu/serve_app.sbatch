@@ -10,9 +10,11 @@
 # "DEMO READY" once every part answered a request.
 #
 # MODELS lists the chat models the decision maker can choose from in the web UI, as space-separated
-# "served-name=HF-repo@gpu-fraction" entries. Each model gets its own vLLM server on the one GH200;
-# they start one after another so each sees the memory the previous ones left, and the fractions must
-# sum to at most ~0.9. The web UI labels them "CSC Roihu · <served-name>".
+# "served-name=HF-repo@gpu-fraction" entries ("@fraction" is optional, default 0.75). Each model gets its
+# own vLLM server with sleep mode, but only one is in GPU memory at a time: each server starts, then
+# sleeps (weights moved to the node's CPU memory, GPU freed) before the next starts. Selecting a model in
+# the web UI puts the others to sleep and wakes it, which takes seconds. The fraction is what the woken
+# model may use of the GPU. The web UI labels them "CSC Roihu · <served-name>".
 #SBATCH --job-name=xnimbus-app
 #SBATCH --partition=gpumedium
 #SBATCH --gres=gpu:gh200:1
@@ -29,8 +31,7 @@ SCRATCH_DIR=${SCRATCH_DIR:-/scratch/$PROJECT/$USER}
 NODE_DIR=${NODE_DIR:-/scratch/$PROJECT/$USER/node-v26.13.1}
 IPOPT_DIR=${IPOPT_DIR:-/projappl/$PROJECT/$USER/ipopt}
 PASSWORD_FILE=${PASSWORD_FILE:-$HOME/.xnimbus-demo-password}
-DEFAULT_MODELS="qwen3.5-9b=Qwen/Qwen3.5-9B@0.25 gemma4-12b=google/gemma-4-12B-it@0.37 \
-llama3.1-8b=unsloth/Llama-3.1-8B-Instruct@0.25"
+DEFAULT_MODELS="qwen3.5-9b=Qwen/Qwen3.5-9B gemma4-12b=google/gemma-4-12B-it llama3.1-8b=unsloth/Llama-3.1-8B-Instruct"
 MODELS=${MODELS:-$DEFAULT_MODELS}
 UI_PORT=$((20000 + SLURM_JOB_ID % 20000))
 API_PORT=$((UI_PORT + 1))
@@ -71,12 +72,18 @@ export VLLM_API_KEY
 source "$CODE_DIR/scripts/xnimbus_eval/roihu/vllm_common.sh"
 load_vllm_module
 export HF_HOME=$SCRATCH_DIR/hf-cache HF_HUB_OFFLINE=1
+# Sleep-mode endpoints (/sleep, /wake_up, /is_sleeping) exist only in development mode. The servers listen
+# on 127.0.0.1 only; the API calls these endpoints with the same key.
+export VLLM_SERVER_DEV_MODE=1
+vllm_call() {  # method url
+    curl -sf -m 300 -X "$1" -H "Authorization: Bearer $VLLM_API_KEY" "$2"
+}
 names=() endpoints=()
 port=$VLLM_PORT
 for entry in $MODELS; do
     spec=${entry%@*}
     fraction=${entry##*@}
-    [[ "$fraction" != "$entry" ]] || fraction=0.25
+    [[ "$fraction" != "$entry" ]] || fraction=0.75
     name=${spec%%=*}
     repo=${spec#*=}
     echo "MODEL $name ($repo, GPU fraction $fraction, port $port)"
@@ -84,11 +91,14 @@ for entry in $MODELS; do
     # shellcheck disable=SC2046  # model_args intentionally splits into separate arguments
     TORCHINDUCTOR_CACHE_DIR=$TMPDIR/torch-cache-$name apptainer exec --bind="$(csc-common-bind)" "$SIF" \
         vllm serve "$snapshot" --served-model-name "$name" --host 127.0.0.1 --port "$port" \
-        --max-model-len 16384 --gpu-memory-utilization "$fraction" --generation-config vllm \
+        --max-model-len 16384 --gpu-memory-utilization "$fraction" --generation-config vllm --enable-sleep-mode \
         $(model_args "$name") >"$RUN_DIR/vllm-$name.log" 2>&1 &
     pids+=($!)
     wait_for "model server $name" "http://127.0.0.1:$port/v1/models" 900 "${pids[-1]}" \
         -H "Authorization: Bearer $VLLM_API_KEY" || { tail -40 "$RUN_DIR/vllm-$name.log"; exit 1; }
+    vllm_call POST "http://127.0.0.1:$port/sleep?level=1" >/dev/null \
+        || { echo "Model $name could not be put to sleep" >&2; tail -40 "$RUN_DIR/vllm-$name.log"; exit 1; }
+    echo "model server $name asleep (weights in CPU memory) $(date -Is)"
     names+=("$name")
     endpoints+=("$name=http://127.0.0.1:$port/v1")
     port=$((port + 1))
@@ -107,6 +117,7 @@ XNIMBUS_LOCAL_MODELS=$(IFS=,; echo "${names[*]}")
 XNIMBUS_LOCAL_ENDPOINTS=$(IFS=,; echo "${endpoints[*]}")
 export XNIMBUS_LOCAL_MODELS XNIMBUS_LOCAL_ENDPOINTS
 export XNIMBUS_LOCAL_LABEL="CSC Roihu"
+export XNIMBUS_LOCAL_SWAP=sleep  # the API wakes the selected model and puts the others to sleep
 export XNIMBUS_LLM_DEFAULT_PROFILE=local:${names[0]}
 export XNIMBUS_LOCAL_THINKING_CONTROL=chat_template
 export XNIMBUS_LOCAL_TIMEOUT_SECONDS=120
@@ -129,14 +140,22 @@ wait_for "web UI" "http://127.0.0.1:$UI_PORT/" 180 "${pids[-1]}" || { tail -40 "
 curl -sf -m 30 -o /dev/null "http://127.0.0.1:$UI_PORT/api/login" \
     --data-urlencode "username=analyst" --data-urlencode "password=$TEST_USER_ANALYST_PASSWORD" \
     || { echo "Login through the web UI failed" >&2; tail -40 "$RUN_DIR/api.log"; exit 1; }
+# Each model in turn: wake it alone, ask it, sleep it again; then wake the default model.
 for endpoint in "${endpoints[@]}"; do
     name=${endpoint%%=*}
+    root=${endpoint#*=}
+    root=${root%/v1}
+    vllm_call POST "$root/wake_up" >/dev/null || { echo "Model $name did not wake up" >&2; exit 1; }
     curl -sf -m 120 "${endpoint#*=}/chat/completions" -H "Authorization: Bearer $VLLM_API_KEY" \
         -H "Content-Type: application/json" \
         -d "{\"model\":\"$name\",\"temperature\":0,\"max_tokens\":20,\"chat_template_kwargs\":{\"enable_thinking\":false},\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" \
         >/dev/null || { echo "Model $name did not answer" >&2; exit 1; }
+    vllm_call POST "$root/sleep?level=1" >/dev/null || { echo "Model $name did not go back to sleep" >&2; exit 1; }
     echo "model $name answered"
 done
+first=${endpoints[0]#*=}
+vllm_call POST "${first%/v1}/wake_up" >/dev/null || { echo "Default model ${names[0]} did not wake up" >&2; exit 1; }
+echo "model ${names[0]} loaded on the GPU; the others sleep until selected"
 echo "DEMO READY $(date -Is)"
 
 # Keep the job alive while all three run; if one stops, show why and end the job.

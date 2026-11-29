@@ -25,7 +25,7 @@
 	}
 
 	const STATUS_LABELS: Record<ChatStatus, { text: string; tone: string }> = {
-		verified: { text: 'Server-rendered from verified DESDEO evidence', tone: 'text-green-700' },
+		verified: { text: 'Every sentence verified against DESDEO evidence', tone: 'text-green-700' },
 		partial: { text: 'Partly answered using verified DESDEO evidence', tone: 'text-amber-700' },
 		abstained: { text: 'The available evidence does not answer this', tone: 'text-gray-600' },
 		rejected: { text: 'The model answer failed verification and was withheld', tone: 'text-red-700' },
@@ -44,11 +44,17 @@
 	let selectedProfileId = $state<string | null>(null);
 	let cloudConsent = $state(false);
 	let isLoadingModels = $state(true);
+	let loadingModelLabel = $state<string | null>(null);
+	let activation = 0;
 
 	let selectedProfile = $derived(models.find((model) => model.profile_id === selectedProfileId) ?? null);
 	let cloudSelected = $derived(selectedProfile?.deployment === 'cloud');
 	let canSend = $derived(
-		stateId !== null && !isSending && question.trim().length > 0 && (!cloudSelected || cloudConsent)
+		stateId !== null &&
+			!isSending &&
+			loadingModelLabel === null &&
+			question.trim().length > 0 &&
+			(!cloudSelected || cloudConsent)
 	);
 
 	$effect(() => {
@@ -138,11 +144,29 @@
 		error = null;
 	}
 
-	function changeModel(event: Event) {
+	async function changeModel(event: Event) {
 		const value = (event.currentTarget as HTMLSelectElement).value;
 		selectedProfileId = value || null;
 		cloudConsent = false;
 		resetConversation();
+		const profile = models.find((model) => model.profile_id === value);
+		if (profile?.provider !== 'local') return;
+		// On CSC Roihu only the selected model is kept in GPU memory; selecting one loads it.
+		const current = ++activation;
+		loadingModelLabel = profile.label;
+		try {
+			const { data, error: apiError } = await api.POST('/method/xnimbus/chat/models/activate', {
+				body: { model_profile_id: profile.profile_id }
+			});
+			if (current !== activation) return;
+			if (apiError || !data) error = errorDetail(apiError, `Could not load ${profile.label}.`);
+		} catch (caught) {
+			if (current === activation) {
+				error = caught instanceof Error ? caught.message : `Could not load ${profile.label}.`;
+			}
+		} finally {
+			if (current === activation) loadingModelLabel = null;
+		}
 	}
 </script>
 
@@ -163,7 +187,7 @@
 			id="xnimbus-chat-model"
 			class="w-full rounded border px-2 py-1 text-xs"
 			value={selectedProfileId ?? ''}
-			disabled={isLoadingModels || isSending}
+			disabled={isLoadingModels || isSending || loadingModelLabel !== null}
 			onchange={changeModel}
 		>
 			<option value="">Computed fallback only</option>
@@ -171,7 +195,11 @@
 				<option value={model.profile_id}>{model.label}{model.deployment === 'cloud' ? ' · cloud' : ''}</option>
 			{/each}
 		</select>
-		{#if cloudSelected && selectedProfile}
+		{#if loadingModelLabel !== null}
+			<p class="text-xs text-blue-700" role="status">
+				Loading {loadingModelLabel} into GPU memory… other models are unloaded first.
+			</p>
+		{:else if cloudSelected && selectedProfile}
 			<label class="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
 				<input type="checkbox" bind:checked={cloudConsent} class="mt-0.5" />
 				<span>

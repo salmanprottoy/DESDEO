@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections import defaultdict, deque
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
@@ -24,6 +25,7 @@ from desdeo.api.grounded_chat import (
     GroundedChatService,
     HistoryTurn,
     ModelCatalogResponse,
+    ModelProfile,
 )
 from desdeo.api.grounded_prose import configured_explanation_mode
 from desdeo.api.llm_config import (
@@ -33,6 +35,7 @@ from desdeo.api.llm_config import (
     default_profile_id,
     get_llm_configuration,
 )
+from desdeo.api.model_residency import ModelSwitchError, configured_residency
 from desdeo.api.models import ChatConversation, ChatMessage, ProblemDB, StateDB, User
 from desdeo.api.models.generic_states import StateKind
 from desdeo.api.models.state import ResultInterface
@@ -234,6 +237,52 @@ def chat_models(
     return ModelCatalogResponse(models=profiles, default_profile_id=default_profile_id(profiles))
 
 
+class ModelActivationRequest(BaseModel):
+    """The model the decision maker just selected."""
+
+    model_profile_id: str
+
+
+class ModelActivationResponse(BaseModel):
+    """Whether the selected model is ready on its server."""
+
+    profile_id: str
+    loaded: bool
+    on_demand: bool
+    """True when selecting the model moved it into GPU memory (other self-hosted models were unloaded)."""
+
+
+@router.post("/chat/models/activate", response_model=ModelActivationResponse)
+def activate_chat_model(
+    request: ModelActivationRequest,
+    user: Annotated[User, Depends(get_current_user)],
+) -> ModelActivationResponse:
+    """Load the selected self-hosted model into GPU memory and unload the others (CSC Roihu).
+
+    Cloud models and servers without on-demand loading need nothing, so this returns at once.
+    """
+    del user
+    profile = next((p for p in available_model_profiles() if p.profile_id == request.model_profile_id), None)
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown model profile.")
+    residency = configured_residency()
+    if profile.provider != "local" or residency is None or profile.model_id not in residency.models:
+        return ModelActivationResponse(profile_id=profile.profile_id, loaded=True, on_demand=False)
+    try:
+        residency.activate(profile.model_id)
+    except ModelSwitchError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    return ModelActivationResponse(profile_id=profile.profile_id, loaded=True, on_demand=True)
+
+
+def _resident(profile: ModelProfile | None) -> AbstractContextManager[None]:
+    """Keep the profile's model on the GPU for one chat turn when models are loaded on demand."""
+    residency = configured_residency()
+    if profile is None or profile.provider != "local" or residency is None or profile.model_id not in residency.models:
+        return nullcontext()
+    return residency.use(profile.model_id)
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     request: ChatRequest,
@@ -341,13 +390,18 @@ def chat(
     db.add(conversation)
 
     explanation_mode = configured_explanation_mode()
-    outcome = GroundedChatService(client=client, mode=explanation_mode).respond(
-        request.message,
-        context=evidence,
-        profile=profile,
-        history=history,
-        focus_solution_index=request.solution_index,
-    )
+    try:
+        with _resident(profile):
+            outcome = GroundedChatService(client=client, mode=explanation_mode).respond(
+                request.message,
+                context=evidence,
+                profile=profile,
+                history=history,
+                focus_solution_index=request.solution_index,
+            )
+    except ModelSwitchError as error:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 
     facts_by_id = {fact.evidence_id: fact for fact in evidence.facts}
     cited_evidence = [facts_by_id[evidence_id] for evidence_id in outcome.cited_evidence_ids]

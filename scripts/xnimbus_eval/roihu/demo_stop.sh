@@ -4,7 +4,7 @@
 set -uo pipefail
 
 STATE_DIR=${STATE_DIR:-$HOME/.cache/xnimbus-demo}
-HOST=${HOST:-roihu-gpu.csc.fi}
+HOST=${ROIHU_HOST:-roihu-gpu.csc.fi}  # not $HOST: zsh sets that to this Mac's name
 
 if [[ -f "$STATE_DIR/tunnel" ]]; then
     kill "$(<"$STATE_DIR/tunnel")" 2>/dev/null && echo "Tunnel closed."

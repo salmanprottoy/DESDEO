@@ -11,7 +11,7 @@ set -euo pipefail
 
 : "${ROIHU_USER:?Set ROIHU_USER to your CSC user name}"
 : "${PROJECT:?Set PROJECT, for example: project_2001234}"
-HOST=${HOST:-roihu-gpu.csc.fi}
+HOST=${ROIHU_HOST:-roihu-gpu.csc.fi}  # not $HOST: zsh sets that to this Mac's name
 CODE_DIR=${CODE_DIR:-/projappl/$PROJECT/$ROIHU_USER/DESDEO}
 REMOTE=$ROIHU_USER@$HOST
 
