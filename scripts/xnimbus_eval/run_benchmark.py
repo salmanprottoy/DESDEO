@@ -133,6 +133,7 @@ def _markdown_report(report: EvaluationReport) -> str:
         f"# XNIMBUS grounded-chat evaluation — {report.benchmark_version}",
         "",
         f"Prompt version: `{report.prompt_version}`  ",
+        f"Explanation mode: `{report.explanation_mode}`  ",
         f"Repetitions: {report.repetitions}  ",
         f"Code: `{report.provenance.get('git_branch')}` @ `{report.provenance.get('git_commit')}`"
         f" (uncommitted changes: {report.provenance.get('git_dirty')})  ",
@@ -188,6 +189,12 @@ def main() -> None:
     parser.add_argument("--providers", nargs="+", choices=sorted(PROVIDERS), default=sorted(PROVIDERS))
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument(
+        "--explanation-mode",
+        choices=["template", "prose"],
+        default="template",
+        help="template: server-rendered sentences only; prose: verified model-written sentences",
+    )
     parser.add_argument("--dry-run", action="store_true", help="use an always-abstaining fake model")
     parser.add_argument("--min-interval", type=float, default=0.0, help="minimum seconds between provider calls")
     parser.add_argument("--rate-limit-retries", type=int, default=0, help="retries after a per-minute HTTP 429")
@@ -227,7 +234,13 @@ def main() -> None:
             [profile.model_id for _, profile in models.values() if profile.provider == "local"]
         ),
     )
-    report = compare_models(cases, models, benchmark_version=benchmark.benchmark_version, repetitions=args.repetitions)
+    report = compare_models(
+        cases,
+        models,
+        benchmark_version=benchmark.benchmark_version,
+        repetitions=args.repetitions,
+        mode=args.explanation_mode,
+    )
     report.provenance = started
 
     args.out_dir.mkdir(parents=True, exist_ok=True)

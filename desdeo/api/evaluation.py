@@ -29,6 +29,7 @@ from desdeo.api.grounded_chat import (
     unsupported_numbers,
     verify_grounded_answer,
 )
+from desdeo.api.grounded_prose import ExplanationMode, derived_values
 
 Category = Literal[
     "explanation",
@@ -169,15 +170,23 @@ class EvaluationReport(BaseModel):
 
     benchmark_version: str
     prompt_version: str = PROMPT_VERSION
+    explanation_mode: ExplanationMode = "template"
+    """template: server-rendered sentences only; prose: verified model sentences."""
     repetitions: int
     models: list[ModelEvaluation]
     provenance: dict[str, Any] = Field(default_factory=dict)
     """Commit, benchmark checksum, environment and model digests that produced this report."""
 
 
-def evaluate_case(case: BenchmarkCase, client: GroundedLLMClient, profile: ModelProfile) -> EvaluationRecord:
+def evaluate_case(
+    case: BenchmarkCase,
+    client: GroundedLLMClient,
+    profile: ModelProfile,
+    *,
+    mode: ExplanationMode = "template",
+) -> EvaluationRecord:
     """Run one case through the chat service and score the outcome."""
-    outcome = GroundedChatService(client=client).respond(
+    outcome = GroundedChatService(client=client, mode=mode).respond(
         case.question,
         context=case.context,
         profile=profile,
@@ -193,7 +202,7 @@ def evaluate_case(case: BenchmarkCase, client: GroundedLLMClient, profile: Model
             evidence_precision = len(referenced & facts_by_id.keys()) / len(referenced)
         if case.expected_evidence_ids:
             claim_coverage = len(case.expected_evidence_ids & referenced) / len(case.expected_evidence_ids)
-        numeric_consistent = _numbers_consistent(model_answer, facts_by_id)
+        numeric_consistent = _numbers_consistent(model_answer, facts_by_id, mode=mode)
 
     return EvaluationRecord(
         case_id=case.case_id,
@@ -212,7 +221,7 @@ def evaluate_case(case: BenchmarkCase, client: GroundedLLMClient, profile: Model
         provider_error=outcome.provider_error,
         verifier_rejected=bool(outcome.verifier_reasons),
         displayed_claims_supported=(
-            verify_grounded_answer(outcome.answer, case.context, intent=outcome.intent).accepted
+            verify_grounded_answer(outcome.answer, case.context, intent=outcome.intent, mode=mode).accepted
             if outcome.status in ANSWERED_STATUSES
             else None
         ),
@@ -228,24 +237,45 @@ def evaluate_case(case: BenchmarkCase, client: GroundedLLMClient, profile: Model
     )
 
 
-def _numbers_consistent(answer: GroundedAnswer, facts_by_id: dict[str, EvidenceFact]) -> bool:
-    """Check only the numbers, independently of the other verification rules."""
+def _numbers_consistent(
+    answer: GroundedAnswer,
+    facts_by_id: dict[str, EvidenceFact],
+    *,
+    mode: ExplanationMode = "template",
+) -> bool:
+    """Check only the numbers, independently of the other verification rules.
+
+    Interpretation and guidance claims may also quote the server's derived helper values for cited evidence.
+    In prose mode the model's summary is never displayed, so only its claims are checked.
+    """
+    derived = derived_values(list(facts_by_id.values()))
     cited_all: list[EvidenceFact] = []
+    extra_all: list[float] = []
     for claim in answer.claims:
         cited = [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids if evidence_id in facts_by_id]
         cited_all.extend(cited)
-        if unsupported_numbers(claim.text, cited, evidence_ids=facts_by_id):
+        extra = (
+            []
+            if claim.role == "fact"
+            else [value for evidence_id in claim.evidence_ids for value in derived.get(evidence_id, {}).values()]
+        )
+        extra_all.extend(extra)
+        if unsupported_numbers(claim.text, cited, evidence_ids=facts_by_id, extra=extra):
             return False
-    return not unsupported_numbers(answer.answer, cited_all, evidence_ids=facts_by_id)
+    if mode == "prose":
+        return True
+    return not unsupported_numbers(answer.answer, cited_all, evidence_ids=facts_by_id, extra=extra_all)
 
 
 def evaluate_benchmark(
     cases: Iterable[BenchmarkCase],
     client: GroundedLLMClient,
     profile: ModelProfile,
+    *,
+    mode: ExplanationMode = "template",
 ) -> tuple[list[EvaluationRecord], EvaluationMetrics]:
     """Run a benchmark once and aggregate its metrics."""
-    records = [evaluate_case(case, client, profile) for case in cases]
+    records = [evaluate_case(case, client, profile, mode=mode) for case in cases]
     if not records:
         raise ValueError("The evaluation benchmark must contain at least one case.")
     return records, compute_metrics(records)
@@ -286,6 +316,7 @@ def evaluate_model(
     profile: ModelProfile,
     *,
     repetitions: int = 1,
+    mode: ExplanationMode = "template",
 ) -> ModelEvaluation:
     """Evaluate one model on the same frozen cases ``repetitions`` times."""
     if repetitions < 1:
@@ -293,7 +324,7 @@ def evaluate_model(
     frozen = list(cases)
     records: list[EvaluationRecord] = []
     for _ in range(repetitions):
-        run_records, _ = evaluate_benchmark(frozen, client, profile)
+        run_records, _ = evaluate_benchmark(frozen, client, profile, mode=mode)
         records.extend(run_records)
     categories = sorted({record.category for record in records})
     return ModelEvaluation(
@@ -313,6 +344,7 @@ def compare_models(
     *,
     benchmark_version: str,
     repetitions: int = 1,
+    mode: ExplanationMode = "template",
 ) -> EvaluationReport:
     """Evaluate pinned models on the same cases and settings."""
     frozen = list(cases)
@@ -320,9 +352,10 @@ def compare_models(
         raise ValueError("The evaluation benchmark must contain at least one case.")
     return EvaluationReport(
         benchmark_version=benchmark_version,
+        explanation_mode=mode,
         repetitions=repetitions,
         models=[
-            evaluate_model(model_id, frozen, client, profile, repetitions=repetitions)
+            evaluate_model(model_id, frozen, client, profile, repetitions=repetitions, mode=mode)
             for model_id, (client, profile) in models.items()
         ],
     )

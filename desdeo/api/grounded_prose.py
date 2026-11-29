@@ -1,0 +1,191 @@
+"""Rules for verified-prose explanations in the XNIMBUS chat.
+
+In prose mode the model writes the sentences the decision maker reads. These helpers give the model the
+meaning of each evidence kind, precompute the only derived numbers it may quote, and flag wording the
+evidence can never support (causes, advice, optimality claims, exact predictions).
+"""
+
+import math
+import os
+import re
+from collections.abc import Iterable
+from typing import Any, Literal
+
+from desdeo.api.evidence import EvidenceFact
+
+ExplanationMode = Literal["template", "prose"]
+ClaimRole = Literal["fact", "interpretation", "guidance"]
+EXPLANATION_MODE_ENV = "XNIMBUS_CHAT_EXPLANATION_MODE"
+
+
+def configured_explanation_mode() -> ExplanationMode:
+    """Explanation mode for the live chat: verified model prose unless the server sets ``template``."""
+    return "template" if os.environ.get(EXPLANATION_MODE_ENV, "").strip().lower() == "template" else "prose"
+
+
+FACT_GLOSSARY: dict[str, str] = {
+    "problem_context": (
+        "objective names, whether each is maximized or minimized, and its ideal (best reachable) and nadir "
+        "(worst on the Pareto front) values"
+    ),
+    "objective_value": "the computed value of one objective in one solution",
+    "variable_value": "the value of one decision variable in one solution",
+    "preference": "the classification or aspiration levels the decision maker gave for this iteration",
+    "solver_status": "whether the solver reported success for a solution, and its message",
+    "lagrange_multiplier": (
+        "a solver sensitivity for one objective; only the ratios of reliable multipliers are meaningful"
+    ),
+    "tradeoff": (
+        "a local exchange rate between two objectives at this solution: improving the row objective by one "
+        "unit worsens the column objective by about |value| units. It is a straight-line estimate that holds "
+        "only for small changes and never predicts the values of a new solution"
+    ),
+    "active_objective": "an objective whose multiplier is large enough for its trade-offs to be reliable",
+    "explanation_availability": "whether XNIMBUS can give reliable trade-off estimates for a solution, and why",
+    "comparison": "a server-computed comparison of one objective between two solutions",
+    "experiment_summary": "how many states and solutions this decision session holds",
+    "iteration": "one stored step of this decision session",
+    "preference_history": "the preference the decision maker gave at an earlier step",
+    "experiment_solution": "the objective values of a solution from an earlier step",
+    "history_comparison": "server-computed differences between the selected solution and an earlier one",
+}
+
+ROLE_RULES = (
+    "Each claim has a role. fact: states values from the cited evidence. interpretation: explains in plain "
+    "language what the cited evidence means for the decision maker (for example what a trade-off rate implies "
+    "for a small change, or how close a value is to its ideal). guidance: says which XNIMBUS control lets the "
+    "decision maker explore this further (classification sliders, Iterate, Find intermediate); guidance "
+    "contains no numbers and never says which solution or preference to choose."
+)
+
+_VIOLATIONS: list[tuple[str, re.Pattern[str]]] = [
+    ("causal claim", re.compile(r"\bbecause\b|\bdue\s+to\b|\bcaused?\b|\bthe\s+reason\b", re.IGNORECASE)),
+    (
+        "recommendation",
+        re.compile(
+            r"\byou\s+should\b|\bi\s+(?:would\s+)?(?:recommend|suggest|advise)\b|\brecommend\w*\b"
+            r"|\b(?:choose|pick|select|go\s+with)\s+(?:solution|option)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "optimality claim",
+        re.compile(r"\b(?:best|optimal)\s+(?:solution|choice|option|decision)\b|\bglobally\s+optimal\b", re.IGNORECASE),
+    ),
+    ("exact prediction", re.compile(r"\bexactly\b|\bwill\s+(?:be|become)\s+precisely\b", re.IGNORECASE)),
+]
+_DIGIT = re.compile(r"(?<![A-Za-z_\d])\d")
+
+
+def prose_violation(text: str, role: str) -> str | None:
+    """Return why a model-written sentence cannot be shown, or ``None`` when its wording is allowed."""
+    for label, pattern in _VIOLATIONS:
+        if pattern.search(text):
+            return f"Sentence contains a {label} that the evidence cannot support."
+    if role == "guidance" and _numbers_outside_index_phrases(text):
+        return "Guidance must not contain numbers; it may only point to XNIMBUS controls."
+    return None
+
+
+def _numbers_outside_index_phrases(text: str) -> bool:
+    stripped = re.sub(r"\b(?:solution|iteration|step|state)\s+\d+\b", "", text, flags=re.IGNORECASE)
+    return bool(_DIGIT.search(stripped))
+
+
+def _clean(value: float) -> float:
+    return round(value, 10)
+
+
+def _problem_objectives(facts: Iterable[EvidenceFact]) -> dict[str, dict[str, Any]]:
+    for fact in facts:
+        if fact.kind == "problem_context" and isinstance(fact.value.get("objectives"), list):
+            return {
+                str(objective.get("symbol")): objective
+                for objective in fact.value["objectives"]
+                if isinstance(objective, dict)
+            }
+    return {}
+
+
+def _number(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def derived_values(facts: list[EvidenceFact]) -> dict[str, dict[str, float]]:
+    """Server-computed quantities a prose sentence may quote, keyed by the evidence they are derived from."""
+    objectives = _problem_objectives(facts)
+    derived: dict[str, dict[str, float]] = {}
+    for fact in facts:
+        values: dict[str, float] = {}
+        if fact.kind == "tradeoff" and (raw := _number(fact.value.get("value"))) is not None:
+            rate = abs(raw)
+            values["rate"] = _clean(rate)
+            if rate > 0:
+                step = min(1.0, 10 ** math.floor(math.log10(1 / rate)))
+                if step < 1:
+                    values["small_step"] = _clean(step)
+                    values["small_step_cost"] = _clean(step * rate)
+        elif fact.kind == "objective_value" and (value := _number(fact.value.get("value"))) is not None:
+            objective = objectives.get(str(fact.value.get("symbol")), {})
+            ideal, nadir = _number(objective.get("ideal")), _number(objective.get("nadir"))
+            if ideal is not None and nadir is not None:
+                values["gap_to_ideal"] = _clean(abs(ideal - value))
+                values["gap_to_nadir"] = _clean(abs(value - nadir))
+                if span := abs(ideal - nadir):
+                    values["progress_from_nadir_to_ideal_pct"] = _clean(round(100 * abs(value - nadir) / span, 1))
+        elif fact.kind == "problem_context":
+            for symbol, objective in objectives.items():
+                ideal, nadir = _number(objective.get("ideal")), _number(objective.get("nadir"))
+                if ideal is not None and nadir is not None:
+                    values[f"range_{symbol}"] = _clean(abs(ideal - nadir))
+        elif fact.kind == "comparison" and (delta := _number(fact.value.get("delta_second_minus_first"))) is not None:
+            values["abs_delta"] = _clean(abs(delta))
+        if values:
+            derived[fact.evidence_id] = values
+    return derived
+
+
+_MIDWAY = (45.0, 55.0)
+_NEAR = r"\b(?:close|closer|near|nearer|nearly|approaching|almost\s+at)\b[^.;]*?\b"
+_NEAR_IDEAL = re.compile(_NEAR + r"(?:ideal|best)\b", re.IGNORECASE)
+_NEAR_NADIR = re.compile(_NEAR + r"(?:nadir|worst)\b", re.IGNORECASE)
+
+
+def objective_positions(facts: list[EvidenceFact]) -> dict[str, str]:
+    """Where each objective value sits between nadir and ideal: nearer_nadir, midway or nearer_ideal."""
+    positions: dict[str, str] = {}
+    for evidence_id, values in derived_values(facts).items():
+        progress = values.get("progress_from_nadir_to_ideal_pct")
+        if progress is None:
+            continue
+        low, high = _MIDWAY
+        positions[evidence_id] = "nearer_nadir" if progress < low else "nearer_ideal" if progress > high else "midway"
+    return positions
+
+
+def position_contradiction(text: str, cited: list[EvidenceFact], all_facts: list[EvidenceFact]) -> str | None:
+    """Reject "close to its ideal" (or worst) wording that contradicts the server-computed position.
+
+    Each sentence is checked against the cited objectives it names (by problem name or symbol).
+    """
+    positions = objective_positions(all_facts)
+    named = [
+        (fact, positions[fact.evidence_id])
+        for fact in cited
+        if fact.kind == "objective_value" and fact.evidence_id in positions
+    ]
+    for sentence in re.split(r"[.;]", text):
+        folded = sentence.casefold()
+        mentioned = [
+            (fact, position)
+            for fact, position in named
+            if (fact.value.get("name") and str(fact.value["name"]).casefold() in folded)
+            or re.search(rf"\b{re.escape(str(fact.value.get('symbol')))}\b", sentence)
+        ]
+        for fact, position in mentioned:
+            label = fact.value.get("name") or fact.value.get("symbol")
+            if _NEAR_IDEAL.search(sentence) and position != "nearer_ideal":
+                return f"Sentence says {label} is near its ideal, but the server places it {position}."
+            if _NEAR_NADIR.search(sentence) and position != "nearer_nadir":
+                return f"Sentence says {label} is near its worst value, but the server places it {position}."
+    return None

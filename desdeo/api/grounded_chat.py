@@ -1,9 +1,11 @@
 """Provider-independent policy and verification for grounded XNIMBUS chat.
 
-The model may select typed evidence-backed claims, but model prose is never
-shown directly. After verification, the server renders every displayed claim
-from deterministic evidence. This keeps a fluent but unsupported model claim
-from crossing the trusted boundary.
+The model returns typed claims, each citing evidence. In ``template`` mode the
+server discards the model's wording and renders every displayed claim from
+deterministic evidence. In ``prose`` mode the decision maker reads the model's
+own sentences, but only those that pass the evidence, number, wording and
+direction checks; failing sentences are removed, and if none remain the
+server's deterministic answer is shown instead.
 """
 
 import json
@@ -15,6 +17,16 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from desdeo.api.evidence import EvidenceContext, EvidenceFact
+from desdeo.api.grounded_prose import (
+    FACT_GLOSSARY,
+    ROLE_RULES,
+    ClaimRole,
+    ExplanationMode,
+    derived_values,
+    objective_positions,
+    position_contradiction,
+    prose_violation,
+)
 
 Intent = Literal["explanation", "comparison", "calculation", "what_if", "history", "action", "unsupported"]
 ClaimType = Literal[
@@ -41,7 +53,7 @@ ANSWERED_STATUSES: frozenset[str] = frozenset({"verified", "partial", "fallback"
 MAX_HISTORY_TURNS = 6
 MAX_HISTORY_CHARS = 1000
 MAX_GENERATION_ATTEMPTS = 2
-PROMPT_VERSION = "xnimbus-grounded-v10"
+PROMPT_VERSION = "xnimbus-grounded-v11"
 TRADEOFFS_UNAVAILABLE_REASON = "XNIMBUS reports no reliable trade-offs for this solution."
 
 ABSTENTION_TEXT = "I could not produce a verified answer from the available XNIMBUS evidence."
@@ -53,21 +65,22 @@ UNAVAILABLE_TEXT = "The XNIMBUS assistant has no configured local model and no c
 
 SYSTEM_INSTRUCTION = (
     "You select evidence-backed claims about XNIMBUS results. Return JSON with exactly these fields: "
-    "answer, claims, uncertainty, follow_up_questions. Each claim has text, claim_type, and evidence_ids. "
+    "answer, claims, uncertainty, follow_up_questions. Each claim has text, claim_type, role, and evidence_ids. "
     "Allowed claim_type values are objective_value, variable_value, problem_context, preference, "
     "solver_status, lagrange_multiplier, tradeoff, active_objective, explanation_availability, comparison, "
     "experiment_summary, iteration, preference_history, experiment_solution, and history_comparison. "
-    "The claim_type must exactly match every cited fact kind: preference facts require preference, "
+    "Allowed role values are fact, interpretation, and guidance; the prompt says which roles to use. "
+    "A fact claim's claim_type must exactly match every cited fact kind: preference facts require preference, "
     "problem_context facts require problem_context, and comparison facts require comparison. "
     "Ideal and nadir values, objective names, and maximize/minimize directions are problem_context facts; "
     "objective_value is only the computed value of an objective in a solution. "
     "Answer only from the supplied evidence JSON. "
-    "Do not calculate, infer causes, recommend preferences, claim optimality, or interpret a raw trade-off "
-    "matrix entry as an improvement cost. Use uncertainty='none' when your claims answer the question, "
+    "Do not do your own arithmetic, infer causes, recommend solutions or preferences, or claim optimality. "
+    "Use uncertainty='none' when your claims answer the question, "
     "'partial' when they answer only part of it, and 'insufficient' only with an empty claims list when the "
     "evidence cannot answer. "
-    "Conversation history is context only and is never evidence. The server will discard your prose and "
-    "render accepted claims deterministically from the cited evidence."
+    "Conversation history is context only and is never evidence. The server verifies every claim against "
+    "the cited evidence before anything is shown."
 )
 
 
@@ -75,13 +88,24 @@ class ProviderResponseError(RuntimeError):
     """Raised when a model provider cannot return a schema-valid answer."""
 
 
-class AnswerClaim(BaseModel):
-    """A typed claim whose displayed text is rendered by the server."""
+def _require_role(schema: dict[str, Any]) -> None:
+    """Strict structured-output providers need every property listed as required."""
+    required = schema.setdefault("required", [])
+    if "role" not in required:
+        required.append("role")
 
-    model_config = ConfigDict(extra="forbid")
+
+class AnswerClaim(BaseModel):
+    """A typed claim; its displayed text is server-rendered (template) or verified model prose (prose)."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_role)
 
     text: str
     claim_type: ClaimType = Field(description="Must exactly match the kind of every cited evidence fact.")
+    role: ClaimRole = Field(
+        default="fact",
+        description="fact states cited values; interpretation explains them; guidance points to XNIMBUS controls.",
+    )
     evidence_ids: list[str] = Field(
         min_length=1,
         description="Stable IDs copied verbatim from the supplied evidence JSON.",
@@ -131,6 +155,8 @@ class VerificationResult(BaseModel):
     accepted: bool
     reason: str | None = None
     cited_evidence_ids: list[str] = Field(default_factory=list)
+    kept_claim_indices: list[int] = Field(default_factory=list)
+    dropped_reasons: list[str] = Field(default_factory=list)
 
 
 class HistoryTurn(BaseModel):
@@ -204,9 +230,14 @@ class GroundedLLMClient(Protocol):
 class GroundedChatService:
     """Apply policy, bounded repair, and deterministic rendering around a provider."""
 
-    def __init__(self, client: GroundedLLMClient | None):
-        """Create a service without owning provider configuration."""
+    def __init__(self, client: GroundedLLMClient | None, *, mode: ExplanationMode = "template"):
+        """Create a service without owning provider configuration.
+
+        ``template`` shows only server-rendered sentences; ``prose`` shows the model's own sentences after
+        every one of them passes the evidence, number and wording checks.
+        """
         self._client = client
+        self._mode: ExplanationMode = mode
 
     def respond(
         self,
@@ -237,8 +268,10 @@ class GroundedChatService:
             # problem context) must not be presented as an answer. Decided before, and independent of, the model.
             availability = _focused_facts(context, focus_solution_index, {"explanation_availability"})
             return _render_fallback(intent, "explanation_availability", availability[:1], TRADEOFFS_UNAVAILABLE_REASON)
-        if intent == "calculation" and (
-            interpretation := _tradeoff_meaning_outcome(message, context, focus_solution_index)
+        if (
+            self._mode == "template"
+            and intent == "calculation"
+            and (interpretation := _tradeoff_meaning_outcome(message, context, focus_solution_index))
         ):
             # The model may only cite the raw matrix entry, which cannot explain the panel sentence. The meaning
             # is rendered from the same evidence the panel uses, so no model prose crosses the trusted boundary.
@@ -259,6 +292,7 @@ class GroundedChatService:
             intent=intent,
             history=history,
             focus_solution_index=focus_solution_index,
+            mode=self._mode,
         )
         model_context = context.model_copy(
             update={
@@ -267,6 +301,7 @@ class GroundedChatService:
                     intent=intent,
                     focus_solution_index=focus_solution_index,
                     message=message,
+                    mode=self._mode,
                 )
             }
         )
@@ -314,9 +349,21 @@ class GroundedChatService:
                 if model_answer.uncertainty == "insufficient"
                 else model_answer
             )
-            verification = verify_grounded_answer(candidate, model_context, intent=intent, question=message)
+            if self._mode == "template":
+                # Template mode never shows model prose, so every claim is checked as a plain fact claim.
+                candidate = candidate.model_copy(
+                    update={"claims": [claim.model_copy(update={"role": "fact"}) for claim in candidate.claims]}
+                )
+            verification = verify_grounded_answer(
+                candidate, model_context, intent=intent, question=message, mode=self._mode
+            )
             if verification.accepted:
-                trusted_answer = render_verified_answer(candidate, model_context, intent=intent)
+                verifier_reasons.extend(verification.dropped_reasons)
+                if self._mode == "prose":
+                    candidate = _keep_claims(candidate, verification.kept_claim_indices)
+                    trusted_answer = render_prose_answer(candidate, intent=intent)
+                else:
+                    trusted_answer = render_verified_answer(candidate, model_context, intent=intent)
                 computed_abstention = _cites_unavailable_explanation(
                     verification, model_context, answer=candidate, intent=intent
                 )
@@ -429,6 +476,10 @@ def _fallback_outcome(
     unavailable_when_empty: bool = False,
 ) -> ChatOutcome:
     requested_symbol = _requested_objective_symbol(message, context)
+    if intent == "calculation" and (
+        interpretation := _tradeoff_meaning_outcome(message, context, focus_solution_index)
+    ):
+        return interpretation.model_copy(update={"status": "fallback", "reason": reason})
     fallback: ChatOutcome | None = None
     if intent == "comparison":
         fallback = _comparison_fallback(context, requested_symbol, reason)
@@ -622,6 +673,9 @@ def _requested_objective_symbol(message: str, context: EvidenceContext) -> str |
     return None
 
 
+_OBJECTIVE_PAIR = 2
+_SMALL_AMOUNT = 0.01
+_LARGE_AMOUNT = 1000
 _MEANING_QUESTION = re.compile(
     r"\bmean(?:s|ing|t)?\b|\binterpret\w*|\bexplain\w*|\bunderstand\w*|\bwhat\s+(?:does|is)\s+(?:this|that|it)\b"
     r"|\bin\s+(?:simple|plain)\s+(?:terms|words|english)\b|\b(?:trade[\s-]?off\s+)?rate\b",
@@ -658,7 +712,7 @@ def _tradeoff_pair_fact(
 ) -> EvidenceFact | None:
     """The trade-off fact for "improve the first named objective, impair the second", when both are named."""
     mentioned = _mentioned_objectives(message, context)
-    if len(mentioned) < 2:
+    if len(mentioned) < _OBJECTIVE_PAIR:
         return None
     improved, impaired = mentioned[0], mentioned[1]
     return next(
@@ -685,7 +739,7 @@ def _tradeoff_meaning_outcome(
     if fact is None:
         return None
     text, cited = _render_tradeoff_meaning(fact, context)
-    claim = AnswerClaim(text=text, claim_type="tradeoff", evidence_ids=[fact.evidence_id])
+    claim = AnswerClaim(text=text, claim_type="tradeoff", evidence_ids=cited, role="interpretation")
     return ChatOutcome(
         answer=GroundedAnswer(
             answer=text,
@@ -705,9 +759,9 @@ def _format_amount(value: float) -> str:
     magnitude = abs(value)
     if magnitude == 0:
         return "0"
-    if magnitude < 0.01:
+    if magnitude < _SMALL_AMOUNT:
         return f"{magnitude:.3g}"
-    return f"{magnitude:.2f}".rstrip("0").rstrip(".") if magnitude < 1000 else f"{magnitude:.4g}"
+    return f"{magnitude:.2f}".rstrip("0").rstrip(".") if magnitude < _LARGE_AMOUNT else f"{magnitude:.4g}"
 
 
 def _format_signed(value: float) -> str:
@@ -836,6 +890,7 @@ def build_prompt(
     intent: Intent,
     history: Sequence[HistoryTurn] = (),
     focus_solution_index: int | None = None,
+    mode: ExplanationMode = "template",
 ) -> str:
     """Build the versioned prompt from recent context and deterministic evidence."""
     parts = [
@@ -860,9 +915,43 @@ def build_prompt(
         intent=intent,
         focus_solution_index=focus_solution_index,
         message=message,
+        mode=mode,
     )
+    if mode == "prose":
+        parts.append(_prose_instructions(prompt_facts))
+    else:
+        parts.append(
+            "Use role='fact' for every claim. The server discards claim text and renders accepted claims from the "
+            "cited evidence. Do not interpret a raw trade-off matrix entry as an improvement cost."
+        )
     parts.append("Evidence JSON:\n" + json.dumps([fact.model_dump() for fact in prompt_facts], sort_keys=True))
+    helpers: dict[str, dict[str, Any]] = {key: dict(values) for key, values in derived_values(prompt_facts).items()}
+    for evidence_id, position in objective_positions(prompt_facts).items():
+        helpers.setdefault(evidence_id, {})["position"] = position
+    if mode == "prose" and helpers:
+        parts.append(
+            "Server-computed helper values (quote only these derived numbers, and cite the evidence id they are "
+            "listed under):\n" + json.dumps(helpers, sort_keys=True)
+        )
     return "\n\n".join(parts)
+
+
+def _prose_instructions(facts: Sequence[EvidenceFact]) -> str:
+    kinds = sorted({fact.kind for fact in facts})
+    glossary = "\n".join(f"- {kind}: {FACT_GLOSSARY[kind]}" for kind in kinds if kind in FACT_GLOSSARY)
+    return (
+        "Explain the answer to a decision maker who is not an optimization expert. The text of every accepted "
+        "claim is shown verbatim, so write each claim as one or two short, plain-language sentences that use "
+        "objective names, and give at most five claims. Start with the direct answer. "
+        + ROLE_RULES
+        + " A fact or interpretation claim may only contain numbers from the evidence it cites or from the "
+        "helper values listed under an evidence id it cites; round them sensibly. An interpretation or guidance "
+        "claim's claim_type must match at least one cited fact kind; a claim that combines evidence kinds (for "
+        "example a value with its ideal and nadir) must use role interpretation. A helper position says whether a "
+        "value is nearer its nadir (worst) or nearer its ideal (best); never contradict it. Claims that fail these "
+        "checks are removed.\n"
+        "What each evidence kind means:\n" + glossary
+    )
 
 
 def _select_prompt_facts(
@@ -871,6 +960,7 @@ def _select_prompt_facts(
     intent: Intent,
     focus_solution_index: int | None,
     message: str,
+    mode: ExplanationMode = "template",
 ) -> list[EvidenceFact]:
     """Minimize the model-visible ledger to facts needed for the classified intent."""
     global_kinds = {"problem_context"}
@@ -896,6 +986,9 @@ def _select_prompt_facts(
             "active_objective",
             "explanation_availability",
         }
+        if mode == "prose":
+            # Current values let an interpretation say what a trade-off means at this solution.
+            solution_kinds.add("objective_value")
         include_all_solutions = False
     else:
         solution_kinds = {
@@ -1103,9 +1196,10 @@ def unsupported_numbers(
     facts: Sequence[EvidenceFact],
     *,
     evidence_ids: Iterable[str] = (),
+    extra: Iterable[float] = (),
 ) -> list[float]:
-    """Return numeric tokens that do not match cited fact values at displayed precision."""
-    known = fact_numbers(facts)
+    """Return numeric tokens that do not match cited fact values (or ``extra`` values) at displayed precision."""
+    known = fact_numbers(facts) + list(extra)
     missing: list[float] = []
     for value, tolerance in mentioned_numbers(text, evidence_ids=evidence_ids):
         slack = tolerance + 1e-9 * max(1.0, abs(value))
@@ -1133,14 +1227,36 @@ _CLAIM_FACT_KINDS: dict[ClaimType, frozenset[str]] = {
 }
 
 
+_INTENT_CLAIM_TYPES: dict[str, tuple[frozenset[str], str]] = {
+    "comparison": (frozenset({"comparison"}), "A comparison answer must cite a comparison fact."),
+    "calculation": (
+        frozenset({"tradeoff", "lagrange_multiplier", "explanation_availability"}),
+        "A calculation answer must cite computed explanation or availability evidence.",
+    ),
+    "history": (
+        frozenset(
+            {"experiment_summary", "iteration", "preference_history", "experiment_solution", "history_comparison"}
+        ),
+        "An experiment-history answer must cite experiment evidence.",
+    ),
+}
+_INTENT_CLAIM_TYPES["what_if"] = _INTENT_CLAIM_TYPES["calculation"]
+
+
 def verify_grounded_answer(
     answer: GroundedAnswer,
     context: EvidenceContext,
     *,
     intent: Intent | None = None,
     question: str = "",
+    mode: ExplanationMode = "template",
 ) -> VerificationResult:
-    """Validate typed claim/evidence compatibility and every model-written number.
+    """Validate typed claim/evidence compatibility, every number, and (for prose) the wording.
+
+    Fact claims must cite only facts of their own kind and use only cited numbers. Interpretation and
+    guidance claims may combine kinds and quote the server's derived helper values for cited evidence.
+    In ``template`` mode any failing claim rejects the answer; in ``prose`` mode failing claims are dropped
+    and the answer is accepted while at least one claim (meeting the intent's requirement) remains.
 
     Numbers the decision maker wrote in ``question`` may be repeated in the answer text (for example when
     correcting "f_1 is 999"); claim texts must still match their cited evidence.
@@ -1152,54 +1268,105 @@ def verify_grounded_answer(
         return VerificationResult(accepted=True)
     if not answer.claims:
         return VerificationResult(accepted=False, reason="Answer has no evidence-backed claims.")
-    if intent == "comparison" and not any(claim.claim_type == "comparison" for claim in answer.claims):
-        return VerificationResult(accepted=False, reason="A comparison answer must cite a comparison fact.")
-    if intent in {"calculation", "what_if"} and not any(
-        claim.claim_type in {"tradeoff", "lagrange_multiplier", "explanation_availability"} for claim in answer.claims
-    ):
-        return VerificationResult(
-            accepted=False,
-            reason="A calculation answer must cite computed explanation or availability evidence.",
-        )
-    if intent == "history" and not any(
-        claim.claim_type
-        in {"experiment_summary", "iteration", "preference_history", "experiment_solution", "history_comparison"}
-        for claim in answer.claims
-    ):
-        return VerificationResult(
-            accepted=False,
-            reason="An experiment-history answer must cite experiment evidence.",
-        )
+
+    derived = derived_values(context.facts)
+    kept: list[int] = []
+    dropped: list[str] = []
+    for index, claim in enumerate(answer.claims):
+        if error := _claim_error(claim, facts_by_id, derived, mode=mode):
+            if mode == "template":
+                return VerificationResult(accepted=False, reason=error)
+            dropped.append(f"Claim {index + 1} removed: {error}")
+            continue
+        kept.append(index)
+
+    kept_claims = [answer.claims[index] for index in kept]
+    if not kept_claims:
+        return VerificationResult(accepted=False, reason=" ".join(dropped), dropped_reasons=dropped)
+    if intent in _INTENT_CLAIM_TYPES:
+        required, message = _INTENT_CLAIM_TYPES[intent]
+        if not any(claim.claim_type in required for claim in kept_claims):
+            return VerificationResult(accepted=False, reason=message, dropped_reasons=dropped)
 
     cited_ids: list[str] = []
-    for claim in answer.claims:
-        unknown = [evidence_id for evidence_id in claim.evidence_ids if evidence_id not in facts_by_id]
-        if unknown:
-            return VerificationResult(accepted=False, reason=f"Claim references unknown evidence: {unknown}.")
-        cited = [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids]
-        allowed_kinds = _CLAIM_FACT_KINDS[claim.claim_type]
-        wrong_kinds = sorted({fact.kind for fact in cited if fact.kind not in allowed_kinds})
-        if wrong_kinds:
-            return VerificationResult(
-                accepted=False,
-                reason=f"Claim type {claim.claim_type!r} cannot cite fact kinds {wrong_kinds}.",
-            )
-        if claim.claim_type == "comparison" and (error := _validate_comparison(cited)) is not None:
-            return VerificationResult(accepted=False, reason=error)
-        if missing := unsupported_numbers(claim.text, cited, evidence_ids=facts_by_id):
-            return VerificationResult(accepted=False, reason=f"Claim contains unsupported numbers: {missing}.")
+    for claim in kept_claims:
         cited_ids.extend(evidence_id for evidence_id in claim.evidence_ids if evidence_id not in cited_ids)
 
-    cited_facts = [facts_by_id[evidence_id] for evidence_id in cited_ids]
-    quoted = [value for value, _ in mentioned_numbers(question)]
-    missing = [
-        value
-        for value in unsupported_numbers(answer.answer, cited_facts, evidence_ids=facts_by_id)
-        if not any(abs(value - quoted_value) <= 1e-9 * max(1.0, abs(value)) for quoted_value in quoted)
-    ]
-    if missing:
-        return VerificationResult(accepted=False, reason=f"Answer text contains unsupported numbers: {missing}.")
-    return VerificationResult(accepted=True, cited_evidence_ids=cited_ids)
+    if mode == "template":
+        # In prose mode the displayed answer is rebuilt from the kept claims, so the model's summary is unused.
+        cited_facts = [facts_by_id[evidence_id] for evidence_id in cited_ids]
+        interpreted = [
+            value
+            for claim in kept_claims
+            if claim.role != "fact"
+            for evidence_id in claim.evidence_ids
+            for value in derived.get(evidence_id, {}).values()
+        ]
+        quoted = [value for value, _ in mentioned_numbers(question)]
+        missing = [
+            value
+            for value in unsupported_numbers(
+                answer.answer, cited_facts, evidence_ids=facts_by_id, extra=interpreted
+            )
+            if not any(abs(value - quoted_value) <= 1e-9 * max(1.0, abs(value)) for quoted_value in quoted)
+        ]
+        if missing:
+            return VerificationResult(accepted=False, reason=f"Answer text contains unsupported numbers: {missing}.")
+    return VerificationResult(
+        accepted=True, cited_evidence_ids=cited_ids, kept_claim_indices=kept, dropped_reasons=dropped
+    )
+
+
+def _claim_error(
+    claim: AnswerClaim,
+    facts_by_id: dict[str, EvidenceFact],
+    derived: dict[str, dict[str, float]],
+    *,
+    mode: ExplanationMode,
+) -> str | None:
+    """Return why one claim cannot be shown, or ``None`` when it is supported."""
+    unknown = [evidence_id for evidence_id in claim.evidence_ids if evidence_id not in facts_by_id]
+    if unknown:
+        return f"Claim references unknown evidence: {unknown}."
+    cited = [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids]
+    allowed_kinds = _CLAIM_FACT_KINDS[claim.claim_type]
+    cited_kinds = {fact.kind for fact in cited}
+    if claim.role == "fact":
+        if wrong_kinds := sorted(cited_kinds - allowed_kinds):
+            return f"Claim type {claim.claim_type!r} cannot cite fact kinds {wrong_kinds}."
+        if claim.claim_type == "comparison" and (error := _validate_comparison(cited)) is not None:
+            return error
+        # The panel shows a trade-off as its magnitude, so a fact may state |value| as well as the raw value.
+        extra = [derived[fact.evidence_id]["rate"] for fact in cited if "rate" in derived.get(fact.evidence_id, {})]
+    else:
+        if not cited_kinds & allowed_kinds:
+            return f"Claim type {claim.claim_type!r} must match at least one cited fact kind."
+        extra = [value for evidence_id in claim.evidence_ids for value in derived.get(evidence_id, {}).values()]
+    if missing := unsupported_numbers(claim.text, cited, evidence_ids=facts_by_id, extra=extra):
+        return f"Claim contains unsupported numbers: {missing}."
+    if mode == "prose" or claim.role != "fact":
+        if violation := prose_violation(claim.text, claim.role):
+            return violation
+        if contradiction := position_contradiction(claim.text, cited, list(facts_by_id.values())):
+            return contradiction
+    return None
+
+
+def _keep_claims(answer: GroundedAnswer, kept: list[int]) -> GroundedAnswer:
+    """Drop the claims that failed verification; an answer that lost claims is at most partial."""
+    claims = [answer.claims[index] for index in kept]
+    uncertainty = answer.uncertainty if len(claims) == len(answer.claims) else "partial"
+    return answer.model_copy(update={"claims": claims, "uncertainty": uncertainty})
+
+
+def render_prose_answer(answer: GroundedAnswer, *, intent: Intent) -> GroundedAnswer:
+    """Show the model's verified sentences verbatim, in order, without its unverified summary."""
+    return GroundedAnswer(
+        answer=" ".join(claim.text.strip() for claim in answer.claims),
+        claims=answer.claims,
+        uncertainty=answer.uncertainty,
+        follow_up_questions=_safe_followups(intent),
+    )
 
 
 def _validate_comparison(facts: list[EvidenceFact]) -> str | None:

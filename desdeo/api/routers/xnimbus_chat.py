@@ -25,6 +25,7 @@ from desdeo.api.grounded_chat import (
     HistoryTurn,
     ModelCatalogResponse,
 )
+from desdeo.api.grounded_prose import configured_explanation_mode
 from desdeo.api.llm_config import (
     CloudConsentRequiredError,
     UnknownProviderError,
@@ -339,7 +340,8 @@ def chat(
     conversation.updated_at = datetime.now(UTC)
     db.add(conversation)
 
-    outcome = GroundedChatService(client=client).respond(
+    explanation_mode = configured_explanation_mode()
+    outcome = GroundedChatService(client=client, mode=explanation_mode).respond(
         request.message,
         context=evidence,
         profile=profile,
@@ -367,6 +369,7 @@ def chat(
                     "provider": profile.provider if profile is not None else None,
                     "model_id": profile.model_id if profile is not None else None,
                     "prompt_version": PROMPT_VERSION,
+                    "explanation_mode": explanation_mode,
                     "decoding_parameters": profile.decoding_parameters if profile is not None else None,
                     "fact_sheet_hash": evidence_hash,
                     "cited_evidence_ids": outcome.cited_evidence_ids,
