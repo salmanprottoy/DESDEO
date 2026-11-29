@@ -32,6 +32,7 @@ from desdeo.api.grounded_chat import (
     ModelProfile,
     ProviderResponseError,
 )
+from desdeo.api.grounded_prose import MODEL_REASONS_ENV
 from desdeo.api.llm_config import LOCAL_BASE_URL, available_model_profiles, get_llm_configuration
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,6 +135,7 @@ def _markdown_report(report: EvaluationReport) -> str:
         "",
         f"Prompt version: `{report.prompt_version}`  ",
         f"Explanation mode: `{report.explanation_mode}`  ",
+        f"Model-written why-answers: {report.model_reasons}  ",
         f"Repetitions: {report.repetitions}  ",
         f"Code: `{report.provenance.get('git_branch')}` @ `{report.provenance.get('git_commit')}`"
         f" (uncommitted changes: {report.provenance.get('git_dirty')})  ",
@@ -195,11 +197,18 @@ def main() -> None:
         default="template",
         help="template: server-rendered sentences only; prose: verified model-written sentences",
     )
+    parser.add_argument(
+        "--model-reasons",
+        action="store_true",
+        help="prose mode: let the model write why-answers (sets XNIMBUS_CHAT_MODEL_REASONS=1); off by default",
+    )
     parser.add_argument("--dry-run", action="store_true", help="use an always-abstaining fake model")
     parser.add_argument("--min-interval", type=float, default=0.0, help="minimum seconds between provider calls")
     parser.add_argument("--rate-limit-retries", type=int, default=0, help="retries after a per-minute HTTP 429")
     parser.add_argument("--retry-wait", type=float, default=60.0, help="seconds to wait before a 429 retry")
     args = parser.parse_args()
+    if args.model_reasons:
+        os.environ[MODEL_REASONS_ENV] = "1"
 
     benchmark = BenchmarkFile.model_validate_json(args.benchmark.read_text(encoding="utf-8"))
     cases = benchmark.to_cases()

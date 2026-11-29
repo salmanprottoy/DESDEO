@@ -30,13 +30,20 @@ from desdeo.api.attribution_history import (
     render_classification_change,
     render_history_outcome,
 )
-from desdeo.api.attribution_verifier import REAL_WORLD, attribution_error
+from desdeo.api.attribution_verifier import (
+    REAL_WORLD,
+    asked_objective,
+    attribution_error,
+    reason_is_about,
+    why_claim_error,
+)
 from desdeo.api.evidence import EvidenceContext, EvidenceFact
 from desdeo.api.grounded_prose import (
     FACT_GLOSSARY,
     ROLE_RULES,
     ClaimRole,
     ExplanationMode,
+    configured_model_reasons,
     derived_values,
     objective_positions,
     position_contradiction,
@@ -76,7 +83,7 @@ ANSWERED_STATUSES: frozenset[str] = frozenset({"verified", "partial", "fallback"
 MAX_HISTORY_TURNS = 6
 MAX_HISTORY_CHARS = 1000
 MAX_GENERATION_ATTEMPTS = 2
-PROMPT_VERSION = "xnimbus-grounded-v12"
+PROMPT_VERSION = "xnimbus-grounded-v13"
 TRADEOFFS_UNAVAILABLE_REASON = "XNIMBUS reports no reliable trade-offs for this solution."
 
 ABSTENTION_TEXT = "I could not produce a verified answer from the available XNIMBUS evidence."
@@ -259,14 +266,23 @@ class GroundedLLMClient(Protocol):
 class GroundedChatService:
     """Apply policy, bounded repair, and deterministic rendering around a provider."""
 
-    def __init__(self, client: GroundedLLMClient | None, *, mode: ExplanationMode = "template"):
+    def __init__(
+        self,
+        client: GroundedLLMClient | None,
+        *,
+        mode: ExplanationMode = "template",
+        model_reasons: bool | None = None,
+    ):
         """Create a service without owning provider configuration.
 
         ``template`` shows only server-rendered sentences; ``prose`` shows the model's own sentences after
-        every one of them passes the evidence, number and wording checks.
+        every one of them passes the evidence, number and wording checks. ``model_reasons`` (default: the
+        ``XNIMBUS_CHAT_MODEL_REASONS`` setting, off) lets the model write why-answers in prose mode too;
+        otherwise the server writes every reason.
         """
         self._client = client
         self._mode: ExplanationMode = mode
+        self._model_reasons = configured_model_reasons() if model_reasons is None else model_reasons
 
     def respond(
         self,
@@ -279,9 +295,12 @@ class GroundedChatService:
     ) -> ChatOutcome:
         """Return a server-rendered answer, deterministic fallback, or abstention."""
         intent = classify_intent(message)
-        # Phase 2: in prose mode the model may write the reasons, checked by the attribution rules; the
-        # server's own reasons are the fallback. Template mode keeps server-written reasons only.
-        model_writes_reasons = self._mode == "prose" and self._client is not None and profile is not None
+        # Phase 2: with model reasons enabled, in prose mode the model may write the reasons, checked by the
+        # attribution rules, with the server's reasons as fallback. Off by default: the v5 Roihu run showed
+        # wrong model-written reasons the verifier then missed (job 3555721).
+        model_writes_reasons = (
+            self._model_reasons and self._mode == "prose" and self._client is not None and profile is not None
+        )
         if early := _answer_without_model(
             message, context, intent, focus_solution_index, model_writes_reasons=model_writes_reasons
         ):
@@ -1408,8 +1427,9 @@ def _solution_prompt_facts(
 def _attribution_prompt_facts(
     context: EvidenceContext, focus_solution_index: int | None, message: str
 ) -> list[EvidenceFact]:
-    """Reason facts, trade-offs and comparisons for the solutions a why-question is about."""
-    kinds = set(REASON_KINDS) | {"problem_context", "tradeoff", "comparison"}
+    """Reason facts and comparisons for the solutions a why-question is about."""
+    # No trade-off rates: their sign convention is not validated for why-answers (research note, risk 4).
+    kinds = set(REASON_KINDS) | {"problem_context", "comparison"}
     if _CROSS_ITERATION.search(message):
         kinds |= {"history_comparison", "iteration", "experiment_summary"}
     named = _named_solutions(message)
@@ -1705,7 +1725,8 @@ def verify_grounded_answer(
     kept: list[int] = []
     dropped: list[str] = []
     for index, claim in enumerate(answer.claims):
-        if error := _claim_error(claim, facts_by_id, derived, mode=mode):
+        why_question = question if intent == "attribution" else None
+        if error := _claim_error(claim, facts_by_id, derived, mode=mode, why_question=why_question):
             if mode == "template":
                 return VerificationResult(accepted=False, reason=error)
             dropped.append(f"Claim {index + 1} removed: {error}")
@@ -1715,10 +1736,8 @@ def verify_grounded_answer(
     kept_claims = [answer.claims[index] for index in kept]
     if not kept_claims:
         return VerificationResult(accepted=False, reason=" ".join(dropped), dropped_reasons=dropped)
-    if intent in _INTENT_CLAIM_TYPES:
-        required, message = _INTENT_CLAIM_TYPES[intent]
-        if not any(claim.claim_type in required for claim in kept_claims):
-            return VerificationResult(accepted=False, reason=message, dropped_reasons=dropped)
+    if error := _intent_error(kept_claims, intent, mode, facts_by_id, question):
+        return VerificationResult(accepted=False, reason=error, dropped_reasons=dropped)
 
     cited_ids: list[str] = []
     for claim in kept_claims:
@@ -1755,8 +1774,12 @@ def _claim_error(
     derived: dict[str, dict[str, float]],
     *,
     mode: ExplanationMode,
+    why_question: str | None = None,
 ) -> str | None:
-    """Return why one claim cannot be shown, or ``None`` when it is supported."""
+    """Return why one claim cannot be shown, or ``None`` when it is supported.
+
+    ``why_question`` is the decision maker's question when the answer is a why-answer, else ``None``.
+    """
     unknown = [evidence_id for evidence_id in claim.evidence_ids if evidence_id not in facts_by_id]
     if unknown:
         return f"Claim references unknown evidence: {unknown}."
@@ -1783,7 +1806,51 @@ def _claim_error(
             return violation
         if contradiction := position_contradiction(claim.text, cited, list(facts_by_id.values())):
             return contradiction
-    return attribution_error(claim.text, cited, list(facts_by_id.values())) if claim.role == "attribution" else None
+    return _reason_error(claim, cited, list(facts_by_id.values()), why_question)
+
+
+def _reason_error(
+    claim: AnswerClaim, cited: list[EvidenceFact], all_facts: list[EvidenceFact], why_question: str | None
+) -> str | None:
+    """Phase 2 rules for attribution claims, then the audit rules for every claim of a why-answer."""
+    question = why_question or ""
+    if claim.role == "attribution" and (error := attribution_error(claim.text, cited, all_facts, question=question)):
+        return error
+    if why_question is not None:
+        return why_claim_error(claim.text, claim.role, cited, all_facts, question=question)
+    return None
+
+
+def _intent_error(
+    claims: list[AnswerClaim],
+    intent: Intent | None,
+    mode: ExplanationMode,
+    facts_by_id: dict[str, EvidenceFact],
+    question: str,
+) -> str | None:
+    """Whether the kept claims still answer the kind of question that was asked."""
+    if intent in _INTENT_CLAIM_TYPES:
+        required, message = _INTENT_CLAIM_TYPES[intent]
+        if not any(claim.claim_type in required for claim in claims):
+            return message
+    if intent == "attribution" and mode == "prose":
+        return _why_answer_error(claims, facts_by_id, question)
+    return None
+
+
+def _why_answer_error(claims: list[AnswerClaim], facts_by_id: dict[str, EvidenceFact], question: str) -> str | None:
+    """A prose why-answer needs a kept reason, about the objective the question names (if it names one)."""
+    reasons = [claim for claim in claims if claim.role == "attribution"]
+    if not reasons:
+        return "A why-answer must keep at least one reason sentence."
+    facts = list(facts_by_id.values())
+    asked = asked_objective(question, facts)
+    if asked is None:
+        return None
+    for claim in reasons:
+        if reason_is_about(claim.text, [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids], facts, asked):
+            return None
+    return "No kept reason is about the objective the question asks about."
 
 
 def _keep_claims(answer: GroundedAnswer, kept: list[int]) -> GroundedAnswer:

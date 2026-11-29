@@ -46,7 +46,7 @@ def _answer(text: str, ids: list[str], *, claim_type: str = "preference_attribut
 
 
 def _ask(client, message: str, *, focus: int = 0):
-    service = GroundedChatService(client, mode="prose")
+    service = GroundedChatService(client, mode="prose", model_reasons=True)
     return service.respond(message, context=_context(), profile=_profile(), focus_solution_index=focus)
 
 
@@ -190,7 +190,7 @@ def test_a_because_sentence_needs_the_attribution_role() -> None:
 )
 def test_refused_why_questions_never_reach_the_model(message: str) -> None:
     """Refusals are decided before the model in prose mode too."""
-    outcome = GroundedChatService(_NoCall(), mode="prose").respond(
+    outcome = GroundedChatService(_NoCall(), mode="prose", model_reasons=True).respond(
         message, context=_context(), profile=_profile(), focus_solution_index=0
     )
 

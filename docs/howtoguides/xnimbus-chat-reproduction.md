@@ -147,6 +147,13 @@ Model run (Ollama running, §4 variables set). The thesis protocol is 3 repetiti
 uv run python scripts/xnimbus_eval/run_benchmark.py --providers local --repetitions 3
 ```
 
+The default is `--explanation-mode template`, where the server writes every sentence. With
+`--explanation-mode prose` the model writes the sentences and the server checks them, but the server
+still writes why-answers. Add `--model-reasons` to let the model write those as well. The live chat
+does the same with `XNIMBUS_CHAT_MODEL_REASONS=1`; it is off by default because of the wrong
+reasons found in the v5 Roihu run. On CSC Roihu, set `EXPLANATION_MODE=prose MODEL_REASONS=1` in
+front of `benchmark.sh run`.
+
 Output goes to `scripts/xnimbus_eval/results/` as `<benchmark>-<UTC time>.json` (every case,
 attempt, raw model answer, verifier reason, latency and token use) and a `.md` summary. Both record
 **provenance**: git branch and commit, whether tracked files had uncommitted changes, the benchmark

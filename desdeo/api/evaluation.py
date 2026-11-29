@@ -29,7 +29,7 @@ from desdeo.api.grounded_chat import (
     unsupported_numbers,
     verify_grounded_answer,
 )
-from desdeo.api.grounded_prose import ExplanationMode, derived_values
+from desdeo.api.grounded_prose import ExplanationMode, configured_model_reasons, derived_values
 
 Category = Literal[
     "explanation",
@@ -178,6 +178,8 @@ class EvaluationReport(BaseModel):
     prompt_version: str = PROMPT_VERSION
     explanation_mode: ExplanationMode = "template"
     """template: server-rendered sentences only; prose: verified model sentences."""
+    model_reasons: bool = Field(default_factory=configured_model_reasons)
+    """Whether models wrote why-answers (prose mode only); otherwise the server wrote every reason."""
     repetitions: int
     models: list[ModelEvaluation]
     provenance: dict[str, Any] = Field(default_factory=dict)

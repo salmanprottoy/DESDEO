@@ -14,6 +14,11 @@ facts it cites. Every check here is deterministic; a sentence that fails one is 
 8. real-world causes and absolute words ("always", "for any change") stay banned;
 plus: "cannot ... without" needs the Pareto fact, "exactly on the limit" needs a binding bound, "short of
 your aspiration" needs an unreached target, and "your classification changed" needs a non-empty change.
+
+``why_claim_error`` adds checks for every claim of a why-answer, whatever its role. They come from the
+manual audit of the v5 prose run on CSC Roihu (job 3555721), where models put reasons in fact and
+interpretation claims and used causal verbs other than "because"
+(``docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md``).
 """
 
 import re
@@ -28,11 +33,45 @@ REAL_WORLD = re.compile(
     r"|in\s+reality)\b",
     re.IGNORECASE,
 )
-_CONNECTIVE = re.compile(r"\b(?:because|since|that\s+is\s+why|which\s+is\s+why|so\s+that|thanks\s+to)\b", re.IGNORECASE)
+_CONNECTIVE = re.compile(
+    r"\b(?:because|since|that\s+is\s+why|which\s+is\s+why|so|thanks\s+to|forc\w*|had\s+to|ha(?:s|ve)\s+to"
+    r"|requir\w*|necessar\w*|caus\w*|le(?:d|ads)\s+to|linked\s+to|result\w*\s+in|in\s+turn|therefore"
+    r"|which\s+allowed|as\s+a\s+result)\b",
+    re.IGNORECASE,
+)
+_BECAUSE = re.compile(r"\b(?:because|since)\b", re.IGNORECASE)
+_REASON_SOURCE = re.compile(
+    r"\b(?:you|your|classif\w*|allowed|asked|NIMBUS|STOM|ASF|GUESS|subproblem|method|scalari[sz]ation"
+    r"|target|aspiration|limits?\s+you\s+set)\b",
+    re.IGNORECASE,
+)
+_COUNTERFACTUAL = re.compile(
+    r"\bwould\s+(?:have|need|require|be|get|worsen|improve|make|cause|lead|mean)\b|\bif\s+you\s+had\b"
+    r"|\bhad\s+you\b|\bwould\s+\w+\s+(?:worse|better)\b",
+    re.IGNORECASE,
+)
+_NOT_ACTIVE = re.compile(
+    r"\bnot\s+(?:active|binding)\b|\binactive\b|\b(?:inside|within)\s+the\s+limit\b", re.IGNORECASE
+)
+_POSITION = re.compile(r"\b(?:near|close\s+to|at)\s+(?:its\s+|the\s+)?(?:ideal|nadir|worst|best)\b", re.IGNORECASE)
+_PREVENT_GAIN = re.compile(
+    r"\b(?:prevent\w*|stopp?\w*|kept|keeps|blocked)\b[^.;]*?\bfrom\s+(?:rising|improving|getting\s+better|increasing"
+    r"|going\s+up|growing)\b|\b(?:could\s*not|cannot|can't|couldn't)\s+(?:improve|get\s+better|rise|increase)\b",
+    re.IGNORECASE,
+)
+_NUMBER_ORDER = re.compile(
+    r"(?P<a>-?\d+(?:\.\d+)?)[^.;\d]*?\b(?P<op>above|below|higher\s+than|lower\s+than|greater\s+than|less\s+than"
+    r"|more\s+than|over|under)\b[^.;\d-]*?(?P<b>-?\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_CLASS_CHANGED_FOR = re.compile(
+    r"\bclassification\b[^.;]*?\bchanged\b|\bchanged\s+(?:your|the)\s+classification\b|\breclassif\w*", re.IGNORECASE
+)
 _ABSOLUTE = re.compile(r"\balways\b|\bfor\s+any\s+change\b|\bin\s+every\s+case\b|\bnecessarily\b", re.IGNORECASE)
 _CLASS_PHRASE = re.compile(
-    r"\b(?:asked|allowed|let|wanted|set|classified|told|requested)\b(?P<body>[^.;:]*?)\bto\s+"
-    r"(?P<cls>improve\s+until|improve|stay|keep|remain|get\s+worse|worsen|impair|change\s+freely|vary\s+freely)\b",
+    r"\b(?:asked|allowed|let|wanted|set|classified|told|requested)\b(?P<body>[^.;:]*?)\bto\s+(?:be\s+)?['\"\u2018]?"
+    r"(?P<cls>improve\s+until|improved?|stay|keep|remain|get\s+worse|get\s+better|be\s+better|worsen|impair(?:ed)?"
+    r"|change\s+freely|vary\s+freely)\b",
     re.IGNORECASE,
 )
 _NEGATED_CHANGE = re.compile(
@@ -65,11 +104,18 @@ _ON_LIMIT = re.compile(
 _SHORT_OF = re.compile(r"\bshort\s+of\b|\bdid\s+not\s+reach\b|\bdidn't\s+reach\b|\bnot\s+reached\b", re.IGNORECASE)
 _CLASS_CHANGED = re.compile(r"\bclassification\s+changed\b|\bchanged\s+(?:your|the)\s+classification\b", re.IGNORECASE)
 _ATTRIBUTES_TO_CLASSIFICATION = re.compile(
-    r"\b(?:because|since)\b[^.;]*\b(?:you|your\s+classification|your\s+preference)\b", re.IGNORECASE
+    r"\b(?:because|since)\b[^.;]*\b(?:you|your\s+classification|your\s+preference)\b"
+    r"|\b(?:classification|preference)\s+(?:\w+\s+)?allow(?:ed|s)\b|\bwhich\s+allow(?:ed|s)\b"
+    r"|\ballowed\s+by\s+(?:the|your)\s+classification\b",
+    re.IGNORECASE,
 )
 _CLASS_WORDS: dict[str, set[str]] = {
     "improve until": {"improve_until"},
     "improve": {"improve", "improve_until"},
+    "improved": {"improve", "improve_until"},
+    "get better": {"improve", "improve_until"},
+    "be better": {"improve", "improve_until"},
+    "impaired": {"impair_until", "free"},
     "stay": {"keep"},
     "keep": {"keep"},
     "remain": {"keep"},
@@ -122,14 +168,20 @@ def _covered(cited: list[EvidenceFact]) -> set[str]:
     return symbols
 
 
-def _classes(cited: list[EvidenceFact]) -> dict[str, set[str]]:
+def _classes(cited: list[EvidenceFact], all_facts: Iterable[EvidenceFact] = ()) -> dict[str, set[str]]:
+    """Classes per objective from the cited facts, plus this iteration's classification for the rest.
+
+    The classification is one per iteration, so a claim cannot escape the check by citing another fact.
+    """
     classes: dict[str, set[str]] = {}
-    for fact in cited:
+    state = [fact for fact in all_facts if fact.kind == "classification"]
+    for fact in [*cited, *state[:1]]:
         if fact.kind == "preference_attribution":
             classes.setdefault(fact.value["symbol"], set()).add(fact.value["classification"])
         elif fact.kind == "classification":
             for symbol, entry in fact.value["objectives"].items():
-                classes.setdefault(symbol, set()).add(entry["class"])
+                if fact in cited or symbol not in classes:
+                    classes.setdefault(symbol, set()).add(entry["class"])
         elif fact.kind == "binding_bound":
             classes.setdefault(fact.value["symbol"], set()).add(fact.value["classification"])
     return classes
@@ -152,35 +204,132 @@ def _changes(cited: list[EvidenceFact], objectives: dict[str, dict[str, Any]]) -
     return allowed
 
 
-def attribution_error(text: str, cited: list[EvidenceFact], all_facts: list[EvidenceFact]) -> str | None:
-    """Why an attribution sentence cannot be shown, or ``None`` when it agrees with its reason facts."""
+def attribution_error(
+    text: str, cited: list[EvidenceFact], all_facts: list[EvidenceFact], *, question: str = ""
+) -> str | None:
+    """Why an attribution sentence cannot be shown, or ``None`` when it agrees with its reason facts.
+
+    ``question`` gives the objective a subjectless sentence ("This happened because ...") is about.
+    """
     objectives = _objectives(all_facts)
     mentions = _mentions(text, objectives)
     if _ABSOLUTE.search(text):
         return "A reason must not use absolute words such as 'always'."
-    if error := _connective_error(text, mentions, objectives):
+    asked = _asked_objective(question, objectives)
+    if error := _connective_error(text, mentions, objectives, asked):
         return error
     if missing := sorted({symbol for _, _, symbol in mentions} - _covered(cited)):
         return f"The sentence names objectives that no cited fact covers: {missing}."
     return (
-        _class_error(text, mentions, _classes(cited))
+        _class_error(text, mentions, _classes(cited, all_facts))
         or _direction_error(text, mentions, _changes(cited, objectives))
+        or _reason_direction_error(text, mentions, asked, _changes(cited, objectives))
         or _gate_error(text, cited)
     )
 
 
-def _connective_error(
-    text: str, mentions: list[tuple[int, int, str]], objectives: dict[str, dict[str, Any]]
+def why_claim_error(  # noqa: PLR0911 - one return per rule keeps each message next to its check
+    text: str, role: str, cited: list[EvidenceFact], all_facts: list[EvidenceFact], *, question: str = ""
 ) -> str | None:
-    """Rules 7 and 8: what follows "because" names neither another objective nor a real-world cause."""
+    """Checks for every claim of a why-answer, whatever its role; ``None`` when none applies."""
+    objectives = _objectives(all_facts)
+    mentions = _mentions(text, objectives)
+    if any(fact.kind == "tradeoff" for fact in cited):
+        return "Trade-off rates are not used in why-answers until their sign convention is validated."
+    if role != "attribution" and _CONNECTIVE.search(text):
+        return "Only attribution claims may give a reason or a consequence."
+    if _COUNTERFACTUAL.search(text):
+        return "A why-answer must not say what would have happened; that needs a new solution."
+    if error := _class_error(text, mentions, _classes(cited, all_facts)):
+        return error
+    if _POSITION.search(text) and not any(fact.kind == "objective_value" for fact in cited):
+        return "'Near its ideal' or 'near its nadir' needs a cited objective value."
+    if error := _number_order_error(text):
+        return error
+    if _NOT_ACTIVE.search(text) and not any(
+        fact.kind == "binding_bound" and not fact.value.get("binding") and not fact.value.get("violated")
+        for fact in cited
+    ):
+        return "'Not active' needs a limit the server found inside, not on or past, its bound."
+    if _PREVENT_GAIN.search(text):
+        return "A classification limit only stops an objective from getting worse, never from improving."
+    return _class_change_error(text, mentions, cited)
+
+
+def asked_objective(question: str, all_facts: Iterable[EvidenceFact]) -> str | None:
+    """The first objective a why-question names, or ``None``."""
+    return _asked_objective(question, _objectives(all_facts))
+
+
+def reason_is_about(text: str, cited: list[EvidenceFact], all_facts: Iterable[EvidenceFact], symbol: str) -> bool:
+    """Whether a reason sentence explains ``symbol``: a cited fact covers it, and it is named or the fact's own."""
+    if symbol not in _covered(cited):
+        return False
+    named = {found for _, _, found in _mentions(text, _objectives(all_facts))}
+    return symbol in named or any(fact.value.get("symbol") == symbol for fact in cited)
+
+
+def _asked_objective(question: str, objectives: dict[str, dict[str, Any]]) -> str | None:
+    named = _mentions(question, objectives)
+    return named[0][2] if named else None
+
+
+def _connective_error(
+    text: str, mentions: list[tuple[int, int, str]], objectives: dict[str, dict[str, Any]], asked: str | None
+) -> str | None:
+    """Rules 7 and 8: what follows a connective names neither another objective nor a real-world cause."""
     for connective in _CONNECTIVE.finditer(text):
         clause = re.split(r"[.;]", text[connective.end() :], maxsplit=1)[0]
         if REAL_WORLD.search(clause):
             return "A reason may only refer to the classification and the XNIMBUS method, not real-world causes."
-        subject = _subject_before(connective.start(), mentions)
+        subject = _subject_before(connective.start(), mentions) or asked
         others = {symbol for symbol in _mention_symbols(clause, objectives) if symbol != subject}
         if subject is not None and others:
             return "A reason must not say that one objective changed because of another objective."
+        if _BECAUSE.fullmatch(connective.group()) and not _REASON_SOURCE.search(clause):
+            return "A reason must name your classification or the XNIMBUS method that produced the solution."
+    return None
+
+
+def _reason_direction_error(
+    text: str, mentions: list[tuple[int, int, str]], asked: str | None, allowed: dict[str, set[str]]
+) -> str | None:
+    """A change is not explained by a class that does not allow it ("improved because ... keep")."""
+    for connective in _BECAUSE.finditer(text):
+        subject = _subject_before(connective.start(), mentions) or asked
+        stated = {m.lastgroup for m in _DIRECTION.finditer(text[: connective.start()])} | allowed.get(subject, set())
+        clause = re.split(r"[.;]", text[connective.end() :], maxsplit=1)[0].lower()
+        says_keep = re.search(r"\b(?:keep|stay|remain)\b", clause)
+        says_impair = re.search(r"\b(?:impair\w*|get\s+worse|worsen)\b", clause)
+        says_improve = re.search(r"\bimprov\w*|\bget\s+better\b", clause)
+        if ("good" in stated and (says_keep or says_impair) and not says_improve) or (
+            "bad" in stated and (says_keep or says_improve) and not says_impair
+        ):
+            return f"The sentence explains a change of {subject} by a classification that does not allow it."
+    return None
+
+
+def _number_order_error(text: str) -> str | None:
+    for match in _NUMBER_ORDER.finditer(text):
+        a, b = float(match.group("a")), float(match.group("b"))
+        higher = match.group("op").lower().split()[0] in {"above", "higher", "greater", "more", "over"}
+        if (higher and not a > b) or (not higher and not a < b):
+            return f"The sentence compares {match.group('a')} and {match.group('b')} the wrong way round."
+    return None
+
+
+def _class_change_error(text: str, mentions: list[tuple[int, int, str]], cited: list[EvidenceFact]) -> str | None:
+    if not _CLASS_CHANGED_FOR.search(text):
+        return None
+    changed = {
+        symbol
+        for fact in cited
+        if fact.kind == "preference_change"
+        for symbol in {**(fact.value.get("class_changes") or {}), **(fact.value.get("level_changes") or {})}
+    }
+    named = {symbol for _, _, symbol in mentions}
+    if not changed or (named and not named <= changed):
+        return "'Your classification changed' needs a recorded change for the objectives it names."
     return None
 
 

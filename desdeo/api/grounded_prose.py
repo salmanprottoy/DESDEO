@@ -24,6 +24,14 @@ def configured_explanation_mode() -> ExplanationMode:
     return "template" if os.environ.get(EXPLANATION_MODE_ENV, "").strip().lower() == "template" else "prose"
 
 
+MODEL_REASONS_ENV = "XNIMBUS_CHAT_MODEL_REASONS"
+
+
+def configured_model_reasons() -> bool:
+    """Whether models may write why-answers in prose mode; off unless the server sets it to 1 or true."""
+    return os.environ.get(MODEL_REASONS_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 FACT_GLOSSARY: dict[str, str] = {
     "problem_context": (
         "objective names, whether each is maximized or minimized, and its ideal (best reachable) and nadir "
@@ -82,8 +90,9 @@ ROLE_RULES = (
     "decision maker explore this further (classification sliders, Iterate, Find intermediate); guidance "
     "contains no numbers and never says which solution or preference to choose. attribution: gives the "
     "method-level reason for a change ('because you allowed RFish to get worse'), citing the reason facts it uses; "
-    "only attribution claims may say 'because', and they must match the cited facts' direction, classification "
-    "and subproblem. Never say one objective changed because another changed."
+    "only attribution claims may say 'because' (or 'so', 'forced', 'had to', 'required'), and they must match the "
+    "cited facts' direction, classification and subproblem. Never say one objective changed because another "
+    "changed, and never say what would have happened under another preference."
 )
 
 _VIOLATIONS: list[tuple[str, re.Pattern[str]]] = [
