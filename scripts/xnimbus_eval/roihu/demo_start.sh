@@ -12,7 +12,8 @@
 # http://localhost:5173 address and log in with the printed password. Needs setup_webui.sh once.
 # Stop everything with demo_stop.sh.
 #
-# Settings (environment): MODEL (served-name=HF repo), LOCAL_MODEL (Ollama tag for --local),
+# Settings (environment): MODEL (served-name=HF repo), MODELS (--app only: the models the DM can pick,
+# see serve_app.sbatch; default Qwen 3.5 9B, Gemma 4 12B and Llama 3.1 8B), LOCAL_MODEL (Ollama tag for --local),
 # LOCAL_PORT (tunnel port, default 8001), QUEUE_TIMEOUT / START_TIMEOUT (seconds), HOURS (job length).
 set -euo pipefail
 
@@ -23,7 +24,7 @@ APP=false
 [[ "${1:-}" == "--app" ]] && APP=true
 if [[ $APP == true ]]; then
     LOCAL_PORT=${LOCAL_PORT:-5173}  # the API's CORS list allows the web UI on 5173
-    START_TIMEOUT=${START_TIMEOUT:-1200}
+    START_TIMEOUT=${START_TIMEOUT:-2700}  # three models load one after another
     JOB_SCRIPT=serve_app.sbatch LOG_PREFIX=xnimbus-app READY_MARK="DEMO READY"
 else
     LOCAL_PORT=${LOCAL_PORT:-8001}
@@ -126,11 +127,15 @@ fi
 
 # 4. Submit the server job.
 job=$("${SSH[@]}" "$REMOTE" "cd '$CODE_DIR' && sbatch --parsable --account='$PROJECT' --time=$HOURS:00:00 \
-    --export=ALL,MODEL='$MODEL',CODE_DIR='$CODE_DIR' scripts/xnimbus_eval/roihu/$JOB_SCRIPT") \
+    --export=ALL,MODEL='$MODEL',MODELS='${MODELS:-}',CODE_DIR='$CODE_DIR' scripts/xnimbus_eval/roihu/$JOB_SCRIPT") \
     || fail "sbatch was refused." "Is the code synced? Run sync_code.sh. Billing units left: ssh $REMOTE csc-projects"
 echo "$job" >"$STATE_DIR/job"
 if [[ $APP == true ]]; then echo "roihu-app" >"$STATE_DIR/mode"; else echo "roihu" >"$STATE_DIR/mode"; fi
-say "Submitted job $job (${MODEL%%=*}, ${HOURS} h)"
+if [[ $APP == true ]]; then
+    say "Submitted job $job (${MODELS:-default three models}, ${HOURS} h)"
+else
+    say "Submitted job $job (${MODEL%%=*}, ${HOURS} h)"
+fi
 
 # 5. Wait for a GPU.
 deadline=$((SECONDS + QUEUE_TIMEOUT))

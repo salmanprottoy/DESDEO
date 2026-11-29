@@ -43,6 +43,9 @@ def clear_model_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
         "XNIMBUS_LLM_DEFAULT_PROFILE",
         "GOOGLE_AI_TIMEOUT_SECONDS",
         "XNIMBUS_LOCAL_THINKING_CONTROL",
+        "XNIMBUS_LOCAL_LABEL",
+        "XNIMBUS_LOCAL_ENDPOINTS",
+        "XNIMBUS_LOCAL_BASE_URL",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -159,3 +162,50 @@ def test_unknown_profile_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(UnknownProviderError):
         get_llm_configuration("local:not-configured")
+
+
+def test_roihu_models_are_labelled_with_their_host_and_stay_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Models served on CSC Roihu show where they run, and need no cloud consent."""
+    monkeypatch.setenv("XNIMBUS_LOCAL_MODELS", "qwen3.5-9b,gemma4-12b,llama3.1-8b")
+    monkeypatch.setenv("XNIMBUS_LOCAL_LABEL", "CSC Roihu")
+
+    profiles = available_model_profiles()
+
+    assert [profile.label for profile in profiles] == [
+        "CSC Roihu · qwen3.5-9b",
+        "CSC Roihu · gemma4-12b",
+        "CSC Roihu · llama3.1-8b",
+    ]
+    assert {profile.host for profile in profiles} == {"CSC Roihu"}
+    assert {profile.deployment for profile in profiles} == {"local"}
+    assert get_llm_configuration("local:gemma4-12b")[1] is not None
+
+
+def test_each_self_hosted_model_can_have_its_own_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One vLLM server per model: each profile calls its own endpoint, others use the shared base URL."""
+    monkeypatch.setenv("XNIMBUS_LOCAL_MODELS", "qwen3.5-9b,gemma4-12b,llama3.1-8b")
+    monkeypatch.setenv("XNIMBUS_LOCAL_BASE_URL", "http://127.0.0.1:9000/v1")
+    monkeypatch.setenv(
+        "XNIMBUS_LOCAL_ENDPOINTS", "qwen3.5-9b=http://127.0.0.1:9001/v1,gemma4-12b=http://127.0.0.1:9002/v1"
+    )
+
+    urls = {
+        model: get_llm_configuration(f"local:{model}")[0]._base_url
+        for model in ("qwen3.5-9b", "gemma4-12b", "llama3.1-8b")
+    }
+
+    assert urls == {
+        "qwen3.5-9b": "http://127.0.0.1:9001/v1",
+        "gemma4-12b": "http://127.0.0.1:9002/v1",
+        "llama3.1-8b": "http://127.0.0.1:9000/v1",
+    }
+
+
+def test_plain_local_models_keep_the_local_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a host label (Ollama on a laptop) nothing changes."""
+    monkeypatch.setenv("XNIMBUS_LOCAL_MODELS", "qwen3.5:9b")
+
+    (profile,) = available_model_profiles()
+
+    assert profile.label == "Local · qwen3.5:9b"
+    assert profile.host is None

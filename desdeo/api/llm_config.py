@@ -31,9 +31,11 @@ class CloudConsentRequiredError(ValueError):
 def available_model_profiles() -> list[ModelProfile]:
     """Return only profiles whose model and required credential are configured."""
     profiles: list[ModelProfile] = []
+    # A self-hosted server (Ollama, or vLLM on CSC Roihu) is still "local": evidence never reaches a third party.
+    local_host = os.environ.get("XNIMBUS_LOCAL_LABEL", "").strip() or None
     local_profiles = _profiles(
         provider="local",
-        label="Local",
+        label=local_host or "Local",
         models=_model_ids("XNIMBUS_LOCAL"),
         deployment="local",
         response_format="json_schema",
@@ -42,6 +44,7 @@ def available_model_profiles() -> list[ModelProfile]:
     # Ollama turns thinking off through reasoning_effort; vLLM through chat-template arguments.
     thinking_control = os.environ.get("XNIMBUS_LOCAL_THINKING_CONTROL", "reasoning_effort")
     for profile in local_profiles:
+        profile.host = local_host
         # These families think by default; hidden reasoning would consume the bounded answer budget.
         if profile.model_id.casefold().startswith(_THINKING_LOCAL_FAMILIES):
             if thinking_control == "chat_template":
@@ -187,11 +190,19 @@ def _model_ids(prefix: str) -> list[str]:
     return list(dict.fromkeys(model.strip() for model in raw.split(",") if model.strip()))
 
 
+def _local_endpoints() -> dict[str, str]:
+    """Per-model base URLs from ``XNIMBUS_LOCAL_ENDPOINTS="name=url,name=url"`` (one vLLM server per model)."""
+    raw = os.environ.get("XNIMBUS_LOCAL_ENDPOINTS", "")
+    pairs = (entry.split("=", 1) for entry in raw.split(",") if "=" in entry)
+    return {name.strip(): url.strip() for name, url in pairs if name.strip() and url.strip()}
+
+
 def _build_client(profile: ModelProfile) -> GroundedLLMClient:
     if profile.provider == "local":
         return OpenAICompatibleClient(
             api_key=os.environ.get("XNIMBUS_LOCAL_API_KEY", "ollama"),
-            base_url=os.environ.get("XNIMBUS_LOCAL_BASE_URL", LOCAL_BASE_URL),
+            base_url=_local_endpoints().get(profile.model_id)
+            or os.environ.get("XNIMBUS_LOCAL_BASE_URL", LOCAL_BASE_URL),
             timeout_seconds=float(profile.decoding_parameters["timeout_seconds"]),
         )
     if profile.provider == "openai":

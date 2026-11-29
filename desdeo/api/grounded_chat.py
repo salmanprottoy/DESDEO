@@ -139,6 +139,8 @@ class ModelProfile(BaseModel):
     capabilities: list[str]
     decoding_parameters: dict[str, int | float | str | bool] = Field(default_factory=dict)
     enabled: bool = True
+    host: str | None = None
+    """Where a self-hosted model runs (for example "CSC Roihu"), shown to the decision maker."""
 
 
 class ModelGeneration(BaseModel):

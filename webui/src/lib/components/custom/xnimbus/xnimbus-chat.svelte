@@ -168,7 +168,7 @@
 		>
 			<option value="">Computed fallback only</option>
 			{#each models as model (model.profile_id)}
-				<option value={model.profile_id}>{model.label} · {model.deployment}</option>
+				<option value={model.profile_id}>{model.label}{model.deployment === 'cloud' ? ' · cloud' : ''}</option>
 			{/each}
 		</select>
 		{#if cloudSelected && selectedProfile}
@@ -180,7 +180,11 @@
 				</span>
 			</label>
 		{:else if selectedProfile}
-			<p class="text-xs text-green-700">Local model; evidence stays on this server.</p>
+			<p class="text-xs text-green-700">
+				{selectedProfile.host
+					? `Runs on ${selectedProfile.host}; evidence is not sent to any third party.`
+					: 'Local model; evidence stays on this server.'}
+			</p>
 		{:else if !isLoadingModels}
 			<p class="text-xs text-gray-500">No model selected. Answers use the deterministic fallback.</p>
 		{/if}
@@ -190,7 +194,7 @@
 		{#if messages.length === 0}
 			<p class="text-xs text-gray-500">
 				Ask about objective values, comparisons, active objectives, or reliable trade-off evidence.
-				Displayed claims are rendered by the server from computed evidence.
+				Every displayed sentence is checked against the computed evidence.
 			</p>
 		{:else}
 			{#each messages as message, index (index)}
@@ -208,7 +212,9 @@
 						<p class="text-xs text-gray-500">
 							State {response.state_id}, solution {response.solution_index + 1}
 							{#if response.model_profile}
-								· {response.model_profile.label} · {response.model_profile.deployment}
+								· {response.model_profile.label}{response.model_profile.deployment === 'cloud'
+									? ' · cloud'
+									: ''}
 							{/if}
 						</p>
 						{#if response.claims.length > 0}

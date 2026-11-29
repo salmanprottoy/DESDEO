@@ -2625,6 +2625,8 @@ export interface components {
             decoding_parameters?: {
                 [key: string]: number | string | boolean;
             };
+            /** Host */
+            host?: string | null;
             /**
              * Enabled
              * @default true

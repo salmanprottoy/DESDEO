@@ -104,6 +104,37 @@ describe('XNimbusChat', () => {
 		expect(await screen.findByText('Objective f_1 is 1.0 for solution 3.')).toBeTruthy();
 	});
 
+	it('lists CSC Roihu models by host and shows where evidence goes', async () => {
+		api.chatModels.mockResolvedValue(
+			ok({
+				models: ['qwen3.5-9b', 'gemma4-12b', 'llama3.1-8b'].map((model) => ({
+					profile_id: `local:${model}`,
+					label: `CSC Roihu · ${model}`,
+					provider: 'local',
+					model_id: model,
+					deployment: 'local',
+					capabilities: [],
+					host: 'CSC Roihu'
+				})),
+				default_profile_id: 'local:qwen3.5-9b'
+			})
+		);
+		render(XNimbusChat, { problemId: 7, stateId: 42, solutionIndex: 2 });
+
+		const modelSelect = await screen.findByLabelText<HTMLSelectElement>('Language model');
+		await waitFor(() => expect(modelSelect.options.length).toBe(4));
+		expect([...modelSelect.options].map((option) => option.text)).toEqual([
+			'Computed fallback only',
+			'CSC Roihu · qwen3.5-9b',
+			'CSC Roihu · gemma4-12b',
+			'CSC Roihu · llama3.1-8b'
+		]);
+		expect(
+			await screen.findByText('Runs on CSC Roihu; evidence is not sent to any third party.')
+		).toBeTruthy();
+		expect(screen.queryByRole('checkbox')).toBeNull();
+	});
+
 	it('shows the API error detail when the chat request fails', async () => {
 		api.chat.mockResolvedValue({
 			data: undefined,
