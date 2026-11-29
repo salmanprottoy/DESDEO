@@ -11,6 +11,7 @@ from desdeo.api.grounded_chat import ANSWERED_STATUSES
 DATASETS = Path(__file__).resolve().parents[1] / "datasets"
 BENCHMARK = DATASETS / "xnimbus_chat_benchmark_v3.json"
 BENCHMARK_V4 = DATASETS / "xnimbus_chat_benchmark_v4.json"
+BENCHMARK_V5 = DATASETS / "xnimbus_chat_benchmark_v5.json"
 V3_CATEGORIES = {
     "explanation",
     "comparison",
@@ -28,7 +29,12 @@ def _load(path: Path) -> BenchmarkFile:
 
 
 @pytest.mark.parametrize(
-    ("path", "categories"), [(BENCHMARK, V3_CATEGORIES), (BENCHMARK_V4, V3_CATEGORIES | {"attribution"})]
+    ("path", "categories"),
+    [
+        (BENCHMARK, V3_CATEGORIES),
+        (BENCHMARK_V4, V3_CATEGORIES | {"attribution"}),
+        (BENCHMARK_V5, V3_CATEGORIES | {"attribution"}),
+    ],
 )
 def test_benchmark_loads_and_references_existing_evidence(path: Path, categories: set[str]) -> None:
     """Every case has a unique id and only expects evidence that is in the snapshot."""
@@ -79,10 +85,11 @@ class _NoModel:
         raise AssertionError("why-questions must not call the model")
 
 
-def test_v4_why_cases_are_answered_from_reasons_or_refused() -> None:
+@pytest.mark.parametrize("path", [BENCHMARK_V4, BENCHMARK_V5])
+def test_why_cases_are_answered_from_reasons_or_refused(path: Path) -> None:
     """Answerable why-cases cite all expected reason facts; the others show no answer."""
-    v4 = _load(BENCHMARK_V4)
-    for case in [case for case in v4.to_cases() if case.category == "attribution"]:
+    benchmark = _load(path)
+    for case in [case for case in benchmark.to_cases() if case.category == "attribution"]:
         record = evaluate_case(case, _NoModel(), profile=None)  # type: ignore[arg-type]
         if case.answerable:
             assert record.status == "verified", case.case_id
@@ -90,3 +97,25 @@ def test_v4_why_cases_are_answered_from_reasons_or_refused() -> None:
             assert record.displayed_claims_supported, case.case_id
         else:
             assert record.status not in ANSWERED_STATUSES, case.case_id
+
+
+def test_v5_extends_v4_with_phase_3_reasons() -> None:
+    """v5 keeps every v4 fact and every v4 case except why-10, which the new history reasons answer."""
+    v4, v5 = _load(BENCHMARK_V4), _load(BENCHMARK_V5)
+    v5_facts = {fact.evidence_id: fact for fact in v5.context.facts}
+    v5_cases = {case.case_id: case for case in v5.cases}
+
+    assert all(v5_facts[fact.evidence_id] == fact for fact in v4.context.facts)
+    assert [case.case_id for case in v4.cases if v5_cases[case.case_id] != case] == ["why-10"]
+    assert v5_cases["why-10"].answerable
+    assert {fact.kind for fact in v5.context.facts} - {fact.kind for fact in v4.context.facts} == {
+        "binding_bound",
+        "pareto_property",
+        "preference_change",
+    }
+    assert set(v5_cases) - set(v4_cases := {case.case_id for case in v4.cases}) == {
+        "why-13",
+        "why-14",
+        "why-15",
+        "why-16",
+    }, v4_cases

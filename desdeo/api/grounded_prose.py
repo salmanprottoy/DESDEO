@@ -49,6 +49,30 @@ FACT_GLOSSARY: dict[str, str] = {
     "preference_history": "the preference the decision maker gave at an earlier step",
     "experiment_solution": "the objective values of a solution from an earlier step",
     "history_comparison": "server-computed differences between the selected solution and an earlier one",
+    "classification": (
+        "how the decision maker asked each objective to change, relative to the solution they classified: "
+        "improve, improve until a level, keep, impair until a level, or change freely"
+    ),
+    "scalarization_identity": (
+        "which XNIMBUS subproblem produced a solution. Only the NIMBUS subproblem enforces the classification "
+        "as limits; STOM, ASF and GUESS use the classification values as a target"
+    ),
+    "preference_attribution": (
+        "whether one objective got better or worse than in the classified solution, and whether the "
+        "classification allowed that in the subproblem that produced the solution"
+    ),
+    "binding_bound": (
+        "for the NIMBUS solution: the limit the classification set for one objective, whether the solution sits "
+        "on it, and whether an improve-until level was reached"
+    ),
+    "pareto_property": (
+        "the server's check that the compared solutions are Pareto optimal (at least locally, if each subproblem "
+        "was solved to optimality), so one objective can only improve if another gets worse"
+    ),
+    "preference_change": (
+        "how the classification and the classified solution changed between two iterations, and which earlier "
+        "solution was classified"
+    ),
 }
 
 ROLE_RULES = (
@@ -56,7 +80,10 @@ ROLE_RULES = (
     "language what the cited evidence means for the decision maker (for example what a trade-off rate implies "
     "for a small change, or how close a value is to its ideal). guidance: says which XNIMBUS control lets the "
     "decision maker explore this further (classification sliders, Iterate, Find intermediate); guidance "
-    "contains no numbers and never says which solution or preference to choose."
+    "contains no numbers and never says which solution or preference to choose. attribution: gives the "
+    "method-level reason for a change ('because you allowed RFish to get worse'), citing the reason facts it uses; "
+    "only attribution claims may say 'because', and they must match the cited facts' direction, classification "
+    "and subproblem. Never say one objective changed because another changed."
 )
 
 _VIOLATIONS: list[tuple[str, re.Pattern[str]]] = [

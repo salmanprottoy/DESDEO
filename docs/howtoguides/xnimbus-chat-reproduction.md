@@ -110,17 +110,21 @@ missing `+page.svelte`).
 ## 6. Rebuild the benchmark snapshot
 
 The benchmark is one XNIMBUS iteration on the four-objective river pollution problem, solved with
-Ipopt, plus 52 labelled questions about it. The committed file is
-`datasets/xnimbus_chat_benchmark_v4.json`: the v3 snapshot and its 40 questions unchanged, plus the
-classified solution's reason facts and 12 why-questions (category `attribution`). The v3 file
-(`ad7e402c…f005`) is kept for the reported v3 runs. To check v4:
+Ipopt, plus 56 labelled questions about it. The committed file is
+`datasets/xnimbus_chat_benchmark_v5.json`: the v4 snapshot unchanged, plus the Phase 3 reason facts
+(`binding_bound`, `pareto_property`, `preference_change`) and 4 why-questions about classification
+limits and the Pareto property (`why-13` to `why-16`). The v4 questions are unchanged except `why-10`
+(the previous iteration), which becomes answerable: the previous iteration's solution is the one the
+decision maker classified.
+The v4 file (`a554305a…53be`) and the v3 file (`ad7e402c…f005`) are kept for the reported runs. To
+check v5:
 
 ```bash
-uv run python scripts/xnimbus_eval/build_benchmark.py --out /tmp/v4-rebuild.json
-shasum -a 256 datasets/xnimbus_chat_benchmark_v4.json /tmp/v4-rebuild.json
+uv run python scripts/xnimbus_eval/build_benchmark.py --out /tmp/v5-rebuild.json
+shasum -a 256 datasets/xnimbus_chat_benchmark_v5.json /tmp/v5-rebuild.json
 ```
 
-Both lines should show `a554305a…53be`. A different Ipopt build or platform can change solver output
+Both lines should show `22bac954…2abc`. A different Ipopt build or platform can change solver output
 in the last digits; then the checksums differ. Use the committed file for comparisons and report the
 rebuilt numbers separately.
 
@@ -215,5 +219,5 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
 | `desdeo/api/routers/xnimbus_chat.py` | `/method/xnimbus/chat` and `/chat/models`, persistence, audit |
 | `desdeo/api/evaluation.py` | Benchmark model, metrics, provenance |
 | `scripts/xnimbus_eval/` | Benchmark builder, runner, API smoke test |
-| `datasets/xnimbus_chat_benchmark_v4.json` | Benchmark used for this branch (v3 kept for earlier runs) |
+| `datasets/xnimbus_chat_benchmark_v5.json` | Benchmark used for this branch (v3 and v4 kept for earlier runs) |
 | `webui/src/lib/components/custom/xnimbus/xnimbus-chat.svelte` | Chat panel |

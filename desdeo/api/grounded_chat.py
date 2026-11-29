@@ -24,6 +24,13 @@ from desdeo.api.attribution import (
     render_objective_reason,
     render_solution_difference,
 )
+from desdeo.api.attribution_bounds import render_bound_reason, render_pareto_reason
+from desdeo.api.attribution_history import (
+    render_base_point_origin,
+    render_classification_change,
+    render_history_outcome,
+)
+from desdeo.api.attribution_verifier import REAL_WORLD, attribution_error
 from desdeo.api.evidence import EvidenceContext, EvidenceFact
 from desdeo.api.grounded_prose import (
     FACT_GLOSSARY,
@@ -58,6 +65,9 @@ ClaimType = Literal[
     "classification",
     "scalarization_identity",
     "preference_attribution",
+    "binding_bound",
+    "pareto_property",
+    "preference_change",
 ]
 ChatStatus = Literal["verified", "partial", "abstained", "rejected", "blocked", "fallback", "unavailable"]
 DeploymentType = Literal["local", "cloud"]
@@ -66,7 +76,7 @@ ANSWERED_STATUSES: frozenset[str] = frozenset({"verified", "partial", "fallback"
 MAX_HISTORY_TURNS = 6
 MAX_HISTORY_CHARS = 1000
 MAX_GENERATION_ATTEMPTS = 2
-PROMPT_VERSION = "xnimbus-grounded-v11"
+PROMPT_VERSION = "xnimbus-grounded-v12"
 TRADEOFFS_UNAVAILABLE_REASON = "XNIMBUS reports no reliable trade-offs for this solution."
 
 ABSTENTION_TEXT = "I could not produce a verified answer from the available XNIMBUS evidence."
@@ -81,14 +91,18 @@ SYSTEM_INSTRUCTION = (
     "answer, claims, uncertainty, follow_up_questions. Each claim has text, claim_type, role, and evidence_ids. "
     "Allowed claim_type values are objective_value, variable_value, problem_context, preference, "
     "solver_status, lagrange_multiplier, tradeoff, active_objective, explanation_availability, comparison, "
-    "experiment_summary, iteration, preference_history, experiment_solution, and history_comparison. "
-    "Allowed role values are fact, interpretation, and guidance; the prompt says which roles to use. "
+    "experiment_summary, iteration, preference_history, experiment_solution, history_comparison, "
+    "classification, scalarization_identity, preference_attribution, binding_bound, pareto_property, and "
+    "preference_change. "
+    "Allowed role values are fact, interpretation, guidance, and attribution; the prompt says which roles to use. "
     "A fact claim's claim_type must exactly match every cited fact kind: preference facts require preference, "
     "problem_context facts require problem_context, and comparison facts require comparison. "
     "Ideal and nadir values, objective names, and maximize/minimize directions are problem_context facts; "
     "objective_value is only the computed value of an objective in a solution. "
     "Answer only from the supplied evidence JSON. "
-    "Do not do your own arithmetic, infer causes, recommend solutions or preferences, or claim optimality. "
+    "Do not do your own arithmetic, recommend solutions or preferences, or claim optimality. Give reasons only in "
+    "attribution claims that cite server-computed reason facts; never state real-world causes or predict new "
+    "solutions. "
     "Use uncertainty='none' when your claims answer the question, "
     "'partial' when they answer only part of it, and 'insufficient' only with an empty claims list when the "
     "evidence cannot answer. "
@@ -265,7 +279,12 @@ class GroundedChatService:
     ) -> ChatOutcome:
         """Return a server-rendered answer, deterministic fallback, or abstention."""
         intent = classify_intent(message)
-        if early := _answer_without_model(message, context, intent, focus_solution_index):
+        # Phase 2: in prose mode the model may write the reasons, checked by the attribution rules; the
+        # server's own reasons are the fallback. Template mode keeps server-written reasons only.
+        model_writes_reasons = self._mode == "prose" and self._client is not None and profile is not None
+        if early := _answer_without_model(
+            message, context, intent, focus_solution_index, model_writes_reasons=model_writes_reasons
+        ):
             return early
         if _tradeoffs_unavailable_for(message, context, intent=intent, focus_solution_index=focus_solution_index):
             # XNIMBUS itself reports no reliable trade-offs here, so true but unrelated facts (raw multipliers,
@@ -500,6 +519,10 @@ def _fallback_outcome(
         fallback = _explanation_fallback(context, message, focus_solution_index, requested_symbol, reason)
     elif intent == "history":
         fallback = _history_fallback(context, message, reason)
+    elif intent == "attribution":
+        deterministic = _attribution_outcome(message, context, focus_solution_index)
+        if deterministic.status == "verified":
+            fallback = deterministic.model_copy(update={"status": "fallback", "reason": reason})
     if fallback is not None:
         return fallback
 
@@ -836,12 +859,6 @@ def _render_tradeoff_meaning(fact: EvidenceFact, context: EvidenceContext) -> tu
     return " ".join(parts), cited
 
 
-_REAL_WORLD = re.compile(
-    r"\b(?:money|profits?|revenues?|pollut\w*|rivers?|water|fish(?:ery|eries|ing)?|weather|rain|factor(?:y|ies)"
-    r"|government|council|people|residents|environment\w*|nature|physic\w*|chemic\w*|real[\s-]world"
-    r"|in\s+reality)\b",
-    re.IGNORECASE,
-)
 _COUNTERFACTUAL = re.compile(
     r"\bif\s+i\s+(?:had|have|would|were|change|changed)\b|\bwould\b.*\bhave\b"
     r"|\bwhat\s+would\s+(?:i|we)\s+(?:need|have)\b|\bwhat\s+(?:do|should|must|can)\s+i\s+change\b"
@@ -880,9 +897,17 @@ _ATTRIBUTION_REFUSALS: dict[str, str] = {
 
 
 def _answer_without_model(
-    message: str, context: EvidenceContext, intent: Intent, focus_solution_index: int | None
+    message: str,
+    context: EvidenceContext,
+    intent: Intent,
+    focus_solution_index: int | None,
+    *,
+    model_writes_reasons: bool = False,
 ) -> ChatOutcome | None:
-    """Blocked actions, policy refusals and why-answers, all decided before any model call."""
+    """Blocked actions, policy refusals and why-answers, all decided before any model call.
+
+    With ``model_writes_reasons`` an answerable why-question goes to the model; refusals never do.
+    """
     if intent == "action":
         return ChatOutcome(
             answer=_abstention(BLOCKED_TEXT, ["Would you like the current objective values instead?"]),
@@ -897,8 +922,8 @@ def _answer_without_model(
             reason=policy_reason,
         )
     if intent == "attribution":
-        # Phase 1: every reason is written by the server from reason facts; the model is not called.
-        return _attribution_outcome(message, context, focus_solution_index)
+        outcome = _attribution_outcome(message, context, focus_solution_index)
+        return None if model_writes_reasons and outcome.status == "verified" else outcome
     return None
 
 
@@ -931,19 +956,26 @@ def _named_solutions(message: str) -> list[int]:
 def _attribution_outcome(message: str, context: EvidenceContext, focus_solution_index: int | None) -> ChatOutcome:
     """Answer a why-question from the classification and the subproblem behind each solution."""
     for pattern, reason in (
-        (_REAL_WORLD, "real_world_causality_unavailable"),
+        (REAL_WORLD, "real_world_causality_unavailable"),
         (_COUNTERFACTUAL, "counterfactual_requires_resolve"),
-        (_CROSS_ITERATION, "cross_iteration_attribution_unavailable"),
     ):
         if pattern.search(message):
             return _attribution_refusal(reason)
-    if not attribution_facts(context, "classification"):
-        return _attribution_refusal("base_point_unavailable")
-
-    solutions = _named_solutions(message)
-    claims = _difference_claims(message, context, solutions, focus_solution_index) or _objective_claims(
-        message, context, solutions[0] if solutions else focus_solution_index, solution_named=bool(solutions)
-    )
+    if _CROSS_ITERATION.search(message):
+        claims = _history_claims(context, focus_solution_index)
+        if not claims:
+            return _attribution_refusal("cross_iteration_attribution_unavailable")
+    else:
+        if not attribution_facts(context, "classification"):
+            return _attribution_refusal("base_point_unavailable")
+        solutions = _named_solutions(message)
+        index = solutions[0] if solutions else focus_solution_index
+        claims = (
+            _pareto_claims(message, context, index)
+            or _bound_claims(message, context, index)
+            or _difference_claims(message, context, solutions, focus_solution_index)
+            or _objective_claims(message, context, index, solution_named=bool(solutions))
+        )
     if not claims:
         return _attribution_refusal("attribution_target_missing")
     cited = list(dict.fromkeys(evidence_id for claim in claims for evidence_id in claim.evidence_ids))
@@ -1028,6 +1060,148 @@ def _objective_claims(
     return claims
 
 
+_TRADEOFF_WHY = re.compile(
+    r"\bwithout\b[^?.]*\b(?:worse|worsen\w*|impair\w*|sacrific\w*|los\w+|hurt\w*)\b"
+    r"|\b(?:can(?:no|')t|could(?:n't|\s+not))\b[^?.]*\bboth\b|\bat\s+the\s+(?:cost|expense)\s+of\b"
+    r"|\bimprov\w*\b[^?.]*\bmak\w*\b[^?.]*\bworse\b|\btrade[\s-]?offs?\b",
+    re.IGNORECASE,
+)
+_BOUND_WHY = re.compile(
+    r"\breach\w*\b|\bstuck\b|\bstop\w*\b|\bexactly\b|\bonly\s+(?:improv|reach|get|go)\w*"
+    r"|\bnot\s+(?:improve|get|go)\w*\s+(?:more|further|higher|lower)\b|\b(?:limit|bound|reservation|aspiration)s?\b"
+    r"|\bfurther\b|\bany\s+(?:more|higher|lower)\b|\bwhy\s+is\s+\S+\s+(?:at|still)\b",
+    re.IGNORECASE,
+)
+_CHANGE_WORDS = {"better": "improved", "worse": "got worse", "equal": "stayed the same"}
+
+
+def _pareto_claims(message: str, context: EvidenceContext, solution_index: int | None) -> list[AnswerClaim]:
+    """Type D: why an objective cannot improve without another getting worse (Pareto property + local rate)."""
+    if not _TRADEOFF_WHY.search(message):
+        return []
+    pareto = attribution_facts(context, "pareto_property")
+    mentioned = [symbol for symbol in _mentioned_objectives(message, context) if symbol in objective_names(context)]
+    if not pareto or not pareto[0].value["holds"] or not mentioned:
+        return []
+    names = objective_names(context)
+    classification = attribution_facts(context, "classification")[:1]
+    claims = [
+        AnswerClaim(
+            text=render_pareto_reason(pareto[0], names[mentioned[0]], solution_index),
+            claim_type="pareto_property",
+            role="attribution",
+            evidence_ids=[pareto[0].evidence_id, *(fact.evidence_id for fact in classification)],
+        )
+    ]
+    index = 0 if solution_index is None else solution_index
+    changes = [fact for symbol in mentioned if (fact := _objective_reason(context, index, symbol)) is not None]
+    if changes:
+        listed = " and ".join(f"{f.value['name']} {_CHANGE_WORDS[f.value['observed_change']]}" for f in changes)
+        claims.append(
+            AnswerClaim(
+                text=f"In solution {index + 1}, compared with the solution you classified, {listed}.",
+                claim_type="preference_attribution",
+                evidence_ids=[fact.evidence_id for fact in changes],
+            )
+        )
+    # No trade-off rate here: on the river fixture the observed exchange (RFish -1.0 for WQCity +0.065) fits the
+    # reversed matrix entry, not the panel's reading, so rates are not used as reasons until the convention is
+    # validated (docs/research/why-questions-explanations.md, section 5, item 4).
+    return claims
+
+
+def _bound_claims(message: str, context: EvidenceContext, solution_index: int | None) -> list[AnswerClaim]:
+    """Type E: which classification limit the NIMBUS solution sits on, and why a target was not reached."""
+    if not _BOUND_WHY.search(message):
+        return []
+    bounds = attribution_facts(context, "binding_bound", 0 if solution_index is None else solution_index)
+    if not bounds:
+        return []
+    by_symbol = {fact.value["symbol"]: fact for fact in bounds}
+    targets = [symbol for symbol in _mentioned_objectives(message, context) if symbol in by_symbol] or [
+        symbol for symbol, fact in by_symbol.items() if fact.value.get("aspiration_reached") is False
+    ]
+    claims = []
+    for symbol in targets:
+        fact = by_symbol[symbol]
+        others = (
+            [o for o in bounds if o.value["binding"] and o.value["symbol"] != symbol]
+            if fact.value.get("aspiration_reached") is False
+            else []
+        )
+        claims.append(
+            AnswerClaim(
+                text=render_bound_reason(fact, others),
+                claim_type="binding_bound",
+                role="attribution",
+                evidence_ids=[fact.evidence_id, *(o.evidence_id for o in others)],
+            )
+        )
+    return claims
+
+
+def _history_claims(context: EvidenceContext, focus_solution_index: int | None) -> list[AnswerClaim]:
+    """Type C: why the selected solution differs from the previous iteration's (inputs, then outputs)."""
+    summary = next((fact for fact in context.facts if fact.kind == "experiment_summary"), None)
+    selected = summary.value.get("selected_state_id") if summary is not None else None
+    change = next(
+        (f for f in context.facts if f.kind == "preference_change" and f.value["state_id"] == selected), None
+    )
+    if change is None:
+        return []
+    earlier = [
+        fact.value
+        for fact in context.facts
+        if fact.kind == "iteration"
+        and fact.value.get("on_selected_lineage")
+        and fact.value.get("sequence", 0) < change.value["sequence"]
+    ]
+    if not earlier:
+        return []
+    previous = max(earlier, key=lambda value: value["sequence"])
+    origin = change.value["base_point_from"]
+    from_previous = origin is not None and origin["state_id"] == previous["state_id"]
+    other_index = origin["solution_index"] if from_previous else 0
+    comparison = next(
+        (
+            fact
+            for fact in context.facts
+            if fact.kind == "history_comparison"
+            and fact.value["other_state_id"] == previous["state_id"]
+            and fact.value["other_solution_index"] == other_index
+        ),
+        None,
+    )
+    claims: list[AnswerClaim] = []
+    if from_previous:
+        claims.append(_attribution_claim(render_base_point_origin(change), "preference_change", [change]))
+        index = 0 if focus_solution_index is None else focus_solution_index
+        changed = [
+            fact
+            for fact in attribution_facts(context, "preference_attribution", index)
+            if fact.value["observed_change"] != "equal"
+        ]
+        claims.extend(
+            _attribution_claim(
+                render_objective_reason(fact, explain_subproblem=n == 0), "preference_attribution", [fact]
+            )
+            for n, fact in enumerate(changed)
+        )
+    elif change.value["previous_state_id"] == previous["state_id"]:
+        claims.append(_attribution_claim(render_classification_change(change), "preference_change", [change]))
+    else:
+        return []
+    if comparison is not None:
+        claims.append(
+            AnswerClaim(
+                text=render_history_outcome(comparison),
+                claim_type="history_comparison",
+                evidence_ids=[comparison.evidence_id],
+            )
+        )
+    return claims
+
+
 def _render_fallback(
     intent: Intent,
     claim_type: ClaimType,
@@ -1074,6 +1248,13 @@ _INTENT_GUIDANCE: dict[str, str] = {
     "history": (
         "Use only experiment_summary, iteration, preference_history, experiment_solution, or "
         "history_comparison facts. These are stored DM inputs and solver results; never propose new solutions."
+    ),
+    "attribution": (
+        "Give the reason in role='attribution' claims; each must cite the reason fact it uses (classification, "
+        "scalarization_identity, preference_attribution, binding_bound, pareto_property or preference_change). "
+        "Reasons are about the decision maker's classification and the subproblem that produced the solution, "
+        "never about another objective or the real world. Only the NIMBUS solution enforces the classification "
+        "as limits; for STOM, ASF and GUESS say the classification was a target, not a limit."
     ),
     "unsupported": "Use uncertainty='insufficient' when the ledger cannot answer.",
 }
@@ -1159,6 +1340,21 @@ def _select_prompt_facts(
     mode: ExplanationMode = "template",
 ) -> list[EvidenceFact]:
     """Minimize the model-visible ledger to facts needed for the classified intent."""
+    if intent == "attribution":
+        return _attribution_prompt_facts(context, focus_solution_index, message)
+    return _solution_prompt_facts(
+        context, intent=intent, focus_solution_index=focus_solution_index, message=message, mode=mode
+    )
+
+
+def _solution_prompt_facts(
+    context: EvidenceContext,
+    *,
+    intent: Intent,
+    focus_solution_index: int | None,
+    message: str,
+    mode: ExplanationMode,
+) -> list[EvidenceFact]:
     global_kinds = {"problem_context"}
     if intent == "explanation":
         global_kinds.add("preference")
@@ -1207,6 +1403,23 @@ def _select_prompt_facts(
         if include_all_solutions or focus_solution_index is None or index == focus_solution_index:
             selected.append(fact)
     return selected
+
+
+def _attribution_prompt_facts(
+    context: EvidenceContext, focus_solution_index: int | None, message: str
+) -> list[EvidenceFact]:
+    """Reason facts, trade-offs and comparisons for the solutions a why-question is about."""
+    kinds = set(REASON_KINDS) | {"problem_context", "tradeoff", "comparison"}
+    if _CROSS_ITERATION.search(message):
+        kinds |= {"history_comparison", "iteration", "experiment_summary"}
+    named = _named_solutions(message)
+    wanted = set(named) if named else None if _SEVERAL_SOLUTIONS.search(message) else {focus_solution_index or 0}
+    return [
+        fact
+        for fact in context.facts
+        if fact.kind in kinds
+        and (wanted is None or fact.source.get("solution_index") is None or fact.source["solution_index"] in wanted)
+    ]
 
 
 _ACTION_VERBS = r"(?:re-?solve|solve|optimi[sz]e|finali[sz]e|save|iterate|prioriti[sz]e|run|recompute)"
@@ -1439,6 +1652,9 @@ _CLAIM_FACT_KINDS: dict[ClaimType, frozenset[str]] = {
     "classification": frozenset({"classification"}),
     "scalarization_identity": frozenset({"scalarization_identity"}),
     "preference_attribution": frozenset({"preference_attribution"}),
+    "binding_bound": frozenset({"binding_bound"}),
+    "pareto_property": frozenset({"pareto_property"}),
+    "preference_change": frozenset({"preference_change"}),
 }
 
 
@@ -1567,7 +1783,7 @@ def _claim_error(
             return violation
         if contradiction := position_contradiction(claim.text, cited, list(facts_by_id.values())):
             return contradiction
-    return None
+    return attribution_error(claim.text, cited, list(facts_by_id.values())) if claim.role == "attribution" else None
 
 
 def _keep_claims(answer: GroundedAnswer, kept: list[int]) -> GroundedAnswer:

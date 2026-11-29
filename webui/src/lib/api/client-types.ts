@@ -1602,7 +1602,7 @@ export interface components {
              * @description Must exactly match the kind of every cited evidence fact.
              * @enum {string}
              */
-            claim_type: "objective_value" | "variable_value" | "problem_context" | "preference" | "solver_status" | "lagrange_multiplier" | "tradeoff" | "active_objective" | "explanation_availability" | "comparison" | "experiment_summary" | "iteration" | "preference_history" | "experiment_solution" | "history_comparison" | "classification" | "scalarization_identity" | "preference_attribution";
+            claim_type: "objective_value" | "variable_value" | "problem_context" | "preference" | "solver_status" | "lagrange_multiplier" | "tradeoff" | "active_objective" | "explanation_availability" | "comparison" | "experiment_summary" | "iteration" | "preference_history" | "experiment_solution" | "history_comparison" | "classification" | "scalarization_identity" | "preference_attribution" | "binding_bound" | "pareto_property" | "preference_change";
             /**
              * Role
              * @default fact

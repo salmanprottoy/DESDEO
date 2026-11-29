@@ -221,6 +221,7 @@ def _experiment_snapshots(db: Session, selected_state: StateDB) -> list[Experime
                 sequence=len(snapshots) + 1,
                 on_selected_lineage=row.id in lineage_ids,
                 preference=preference if isinstance(preference, dict) else None,
+                current_objectives=getattr(actual_state, "current_objectives", None) or None,
                 solver_results=results,
             )
         )

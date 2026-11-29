@@ -29,7 +29,16 @@ _SUBPROBLEM_NAMES = {
     "ASF": "an achievement scalarizing function (ASF)",
     "GUESS": "the GUESS method",
 }
-REASON_KINDS = frozenset({"classification", "scalarization_identity", "preference_attribution"})
+REASON_KINDS = frozenset(
+    {
+        "classification",
+        "scalarization_identity",
+        "preference_attribution",
+        "binding_bound",
+        "pareto_property",
+        "preference_change",
+    }
+)
 
 Change = Literal["better", "worse", "equal"]
 
@@ -153,7 +162,7 @@ def _fmt(value: float) -> str:
     return f"{value:.2f}"
 
 
-def _fmt_pair(first: float, second: float) -> tuple[str, str]:
+def fmt_pair(first: float, second: float) -> tuple[str, str]:
     """Two values with enough decimals (2 to 6) that a real difference stays visible."""
     for digits in range(2, 7):
         a, b = f"{first:.{digits}f}", f"{second:.{digits}f}"
@@ -186,7 +195,7 @@ def render_objective_reason(fact: "EvidenceFact", *, explain_subproblem: bool = 
     v = fact.value
     name, cls, observed = v["name"], v["classification"], v["observed_change"]
     phrase = _class_phrase(cls, v["level"])
-    base, value = _fmt_pair(v["base_value"], v["solution_value"])
+    base, value = fmt_pair(v["base_value"], v["solution_value"])
     change = {
         "better": f"{name} improved from {base} to {value}",
         "worse": f"{name} got worse, from {base} to {value},",

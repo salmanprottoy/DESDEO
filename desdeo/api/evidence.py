@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from desdeo.api.attribution import build_attribution_facts
+from desdeo.api.attribution_bounds import build_bound_facts
 from desdeo.api.routers.xnimbus import (
     MULTIPLIER_TOL,
     SCALARIZATION_ORDER,
@@ -400,15 +401,22 @@ def build_evidence_context(
                 )
             )
 
+    reason_facts = build_attribution_facts(
+        state_id=state_id,
+        problem=problem,
+        current_objectives=current_objectives,
+        reference_point=reference_point,
+        solutions=[
+            (index, dict(result.optimal_objectives)) for index, result in zip(indices, solver_results, strict=True)
+        ],
+    )
+    context.facts.extend(reason_facts)
     context.facts.extend(
-        build_attribution_facts(
+        build_bound_facts(
             state_id=state_id,
             problem=problem,
-            current_objectives=current_objectives,
-            reference_point=reference_point,
-            solutions=[
-                (index, dict(result.optimal_objectives)) for index, result in zip(indices, solver_results, strict=True)
-            ],
+            reason_facts=reason_facts,
+            successes={index: result.success for index, result in zip(indices, solver_results, strict=True)},
         )
     )
     _append_comparison_facts(

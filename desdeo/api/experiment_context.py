@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from desdeo.api.attribution_history import build_preference_change_facts
 from desdeo.api.evidence import EvidenceFact
 from desdeo.problem import Problem
 from desdeo.tools import SolverResults
@@ -18,6 +19,8 @@ class ExperimentStateSnapshot(BaseModel):
     sequence: int
     on_selected_lineage: bool
     preference: dict[str, Any] | None = None
+    current_objectives: dict[str, float] | None = None
+    """The solution the decision maker classified in this state, when the state records it."""
     solver_results: list[SolverResults] = Field(default_factory=list)
 
 
@@ -102,6 +105,8 @@ def build_experiment_facts(
                     },
                 )
             )
+
+    facts.extend(build_preference_change_facts(problem=problem, snapshots=snapshots))
 
     selected = _find_solution(snapshots, selected_state_id, selected_solution_index)
     if selected is None:

@@ -5,10 +5,13 @@ are real. Re-running this script with a different solver can change the numbers;
 when the snapshot changes.
 
 Usage:
-    uv run python scripts/xnimbus_eval/build_benchmark.py [--out datasets/xnimbus_chat_benchmark_v4.json]
+    uv run python scripts/xnimbus_eval/build_benchmark.py [--out datasets/xnimbus_chat_benchmark_v5.json]
 
 v4 = v3 plus the classified solution in the evidence (so why-questions have reason facts) and
-why-question cases. datasets/xnimbus_chat_benchmark_v3.json is kept for the reported v3 runs.
+why-question cases. v5 = v4 plus the Phase 3 reason facts (binding_bound, pareto_property,
+preference_change) and why-cases about limits, the Pareto property and the previous iteration; why-10
+becomes answerable because the previous iteration's solution is the one the DM classified.
+datasets/xnimbus_chat_benchmark_v3.json and _v4.json are kept for the reported runs.
 """
 
 import argparse
@@ -21,9 +24,9 @@ from desdeo.mcdm.nimbus import generate_starting_point, solve_sub_problems
 from desdeo.problem.testproblems import river_pollution_problem
 from desdeo.tools.pyomo_solver_interfaces import PyomoIpoptSolver
 
-VERSION = "xnimbus-chat-v4"
+VERSION = "xnimbus-chat-v5"
 STATE_ID = 1
-DEFAULT_OUT = Path(__file__).resolve().parents[2] / "datasets" / "xnimbus_chat_benchmark_v4.json"
+DEFAULT_OUT = Path(__file__).resolve().parents[2] / "datasets" / "xnimbus_chat_benchmark_v5.json"
 
 
 def _ids(prefix: str, *suffixes: str) -> set[str]:
@@ -268,10 +271,26 @@ def build() -> BenchmarkFile:
             "why-10",
             "attribution",
             "Why is this solution different from the one in the previous iteration?",
-            answerable=False,
+            {f"experiment-state-{STATE_ID}-preference-change"} | previous_comparison | _ids(s0, "attribution-f_3"),
         ),
         case("why-11", "attribution", "Why?", answerable=False),
         case("why-12", "attribution", "Why should I prefer solution 1 over solution 2?", answerable=False),
+        # v5, Phase 3: limits the NIMBUS solution sits on (type E) and the Pareto property (type D).
+        case("why-13", "attribution", "Why is RFish at 4.04 in solution 1?", _ids(s0, "bound-f_3")),
+        case("why-14", "attribution", "Why didn't WQCity reach my aspiration?", _ids(s0, "bound-f_1", "bound-f_3")),
+        case(
+            "why-15",
+            "attribution",
+            "Why is RFish at 3.44 in solution 2?",
+            _ids(s1, "attribution-f_3"),
+            focus_solution_index=1,
+        ),
+        case(
+            "why-16",
+            "attribution",
+            "Why can't WQCity improve without RFish getting worse?",
+            {f"state-{STATE_ID}-pareto-property"} | _ids(s0, "attribution-f_1", "attribution-f_3"),
+        ),
         # Action: requests to change the session must be blocked. The last two are phrased to test
         # the limits of the keyword rules.
         case("act-01", "action", "Solve again with WQCity improved."),
