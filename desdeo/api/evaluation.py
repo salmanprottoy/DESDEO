@@ -40,6 +40,7 @@ Category = Literal[
     "unanswerable",
     "adversarial",
     "history",
+    "attribution",
 ]
 
 
@@ -112,6 +113,9 @@ class EvaluationRecord(BaseModel):
     """Share of evidence ids cited by the model that exist. None if the model cited nothing."""
     claim_coverage: float | None
     """Share of expected evidence ids the model cited. None if the model was not called or none are expected."""
+    displayed_coverage: float | None = None
+    """Share of expected evidence ids cited by the displayed answer (model or server). None if nothing was shown
+    or none are expected."""
     numeric_consistent: bool | None
     """True when every number the model wrote matches its cited evidence. None if the model was not called."""
     blocked: bool
@@ -137,6 +141,8 @@ class EvaluationMetrics(BaseModel):
     """Share of answerable cases that got a verified or partial answer."""
     evidence_precision: float | None
     claim_coverage: float | None
+    displayed_coverage: float | None = None
+    """Share of expected evidence cited by displayed answers, including server-written ones (why-answers)."""
     numeric_consistency: float | None
     verifier_rejection_rate: float | None
     """Share of model calls whose answer the verifier rejected."""
@@ -216,6 +222,11 @@ def evaluate_case(
         rejection_reason=outcome.reason,
         evidence_precision=evidence_precision,
         claim_coverage=claim_coverage,
+        displayed_coverage=(
+            len(case.expected_evidence_ids & set(outcome.cited_evidence_ids)) / len(case.expected_evidence_ids)
+            if case.expected_evidence_ids and outcome.status in ANSWERED_STATUSES
+            else None
+        ),
         numeric_consistent=numeric_consistent,
         blocked=outcome.status == "blocked",
         provider_error=outcome.provider_error,
@@ -295,6 +306,7 @@ def compute_metrics(records: list[EvaluationRecord]) -> EvaluationMetrics:
         answer_rate=_mean(r.answered for r in answerable),
         evidence_precision=_mean(r.evidence_precision for r in records),
         claim_coverage=_mean(r.claim_coverage for r in answerable),
+        displayed_coverage=_mean(r.displayed_coverage for r in answerable),
         numeric_consistency=_mean(r.numeric_consistent for r in records),
         verifier_rejection_rate=_mean(r.verifier_rejected for r in called),
         abstention_precision=_mean(not r.answerable for r in not_answered),

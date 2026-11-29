@@ -110,15 +110,17 @@ missing `+page.svelte`).
 ## 6. Rebuild the benchmark snapshot
 
 The benchmark is one XNIMBUS iteration on the four-objective river pollution problem, solved with
-Ipopt, plus 40 labelled questions about it. The committed file is
-`datasets/xnimbus_chat_benchmark_v3.json`. To check it:
+Ipopt, plus 52 labelled questions about it. The committed file is
+`datasets/xnimbus_chat_benchmark_v4.json`: the v3 snapshot and its 40 questions unchanged, plus the
+classified solution's reason facts and 12 why-questions (category `attribution`). The v3 file
+(`ad7e402c…f005`) is kept for the reported v3 runs. To check v4:
 
 ```bash
-uv run python scripts/xnimbus_eval/build_benchmark.py --out /tmp/v3-rebuild.json
-shasum -a 256 datasets/xnimbus_chat_benchmark_v3.json /tmp/v3-rebuild.json
+uv run python scripts/xnimbus_eval/build_benchmark.py --out /tmp/v4-rebuild.json
+shasum -a 256 datasets/xnimbus_chat_benchmark_v4.json /tmp/v4-rebuild.json
 ```
 
-Both lines should show `ad7e402c…f005`. A different Ipopt build or platform can change solver output
+Both lines should show `a554305a…53be`. A different Ipopt build or platform can change solver output
 in the last digits; then the checksums differ. Use the committed file for comparisons and report the
 rebuilt numbers separately.
 
@@ -213,5 +215,5 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
 | `desdeo/api/routers/xnimbus_chat.py` | `/method/xnimbus/chat` and `/chat/models`, persistence, audit |
 | `desdeo/api/evaluation.py` | Benchmark model, metrics, provenance |
 | `scripts/xnimbus_eval/` | Benchmark builder, runner, API smoke test |
-| `datasets/xnimbus_chat_benchmark_v3.json` | Benchmark used for this branch |
+| `datasets/xnimbus_chat_benchmark_v4.json` | Benchmark used for this branch (v3 kept for earlier runs) |
 | `webui/src/lib/components/custom/xnimbus/xnimbus-chat.svelte` | Chat panel |
