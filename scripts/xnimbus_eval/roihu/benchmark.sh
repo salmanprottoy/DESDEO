@@ -7,7 +7,8 @@
 #   bash scripts/xnimbus_eval/roihu/benchmark.sh fetch <job>             # copy reports to results/roihu/<job>
 #
 # Reports count for the thesis only with "uncommitted changes: False", so `run` refuses uncommitted
-# changes (override with ALLOW_DIRTY=1 for a pilot). REPETITIONS (default 3) is passed through.
+# changes (override with ALLOW_DIRTY=1 for a pilot). REPETITIONS (default 3) and EXPLANATION_MODE
+# (template or prose, default template) are passed through.
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -34,12 +35,12 @@ case "${1:-}" in
             *=*) export_arg="ALL,MODELS=$set_or_models" ;;
             *) echo "Use small, large, all or \"name=repo …\"" >&2; exit 2 ;;
         esac
-        export_arg+=",REPETITIONS=${REPETITIONS:-3}"
+        export_arg+=",REPETITIONS=${REPETITIONS:-3},EXPLANATION_MODE=${EXPLANATION_MODE:-template}"
         hours=6
         [[ "$set_or_models" == small ]] || hours=10
         job=$(roihu "cd $CODE_DIR && sbatch --parsable --account=$PROJECT --time=$hours:00:00 \
             --export='$export_arg' scripts/xnimbus_eval/roihu/run_benchmark.sbatch" | tail -1)
-        echo "Submitted benchmark job $job ($set_or_models)."
+        echo "Submitted benchmark job $job ($set_or_models, ${EXPLANATION_MODE:-template} mode)."
         echo "  Progress: bash scripts/xnimbus_eval/roihu/benchmark.sh status $job"
         echo "  Reports:  bash scripts/xnimbus_eval/roihu/benchmark.sh fetch $job"
         ;;

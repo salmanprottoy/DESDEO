@@ -5,6 +5,7 @@
 #   sbatch --account=$PROJECT scripts/xnimbus_eval/roihu/run_benchmark.sbatch
 # Larger models (each downloaded to the node's local disk during the job and deleted afterwards):
 #   sbatch --account=$PROJECT --export=ALL,MODEL_SET=large scripts/xnimbus_eval/roihu/run_benchmark.sbatch
+# Model-written (verified) sentences instead of server templates: add EXPLANATION_MODE=prose to --export.
 # 15-minute smoke test (one model, one repetition):
 #   sbatch --account=$PROJECT --partition=gputest --time=00:15:00 \
 #     --export=ALL,REPETITIONS=1,MODELS=qwen3.5-9b=Qwen/Qwen3.5-9B scripts/xnimbus_eval/roihu/run_benchmark.sbatch
@@ -25,6 +26,7 @@ CODE_DIR=${CODE_DIR:-/projappl/$PROJECT/$USER/DESDEO}
 SCRATCH_DIR=${SCRATCH_DIR:-/scratch/$PROJECT/$USER}
 OUT_DIR=${OUT_DIR:-$SCRATCH_DIR/xnimbus-results/$SLURM_JOB_ID}
 REPETITIONS=${REPETITIONS:-3}
+EXPLANATION_MODE=${EXPLANATION_MODE:-template}  # template or prose
 SCRATCH_HF_HOME=${SCRATCH_HF_HOME:-$SCRATCH_DIR/hf-cache}
 LOCAL_HF_HOME=$TMPDIR/hf-cache
 PY=$CODE_DIR/.venv/bin/python
@@ -127,6 +129,7 @@ PY
         XNIMBUS_LOCAL_MODELS=$name "$PY" "$CODE_DIR/scripts/xnimbus_eval/run_benchmark.py" \
             --providers local \
             --repetitions "$REPETITIONS" \
+            --explanation-mode "$EXPLANATION_MODE" \
             --out-dir "$OUT_DIR/$name" || echo "benchmark failed for $name" >&2
     fi
 
