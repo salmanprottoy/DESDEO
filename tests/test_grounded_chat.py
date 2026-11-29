@@ -1058,3 +1058,93 @@ def test_known_objective_symbols_are_not_treated_as_unknown() -> None:
     )
 
     assert outcome.reason != "unknown_objective"
+
+
+# --- Trade-off rate meaning -----------------------------------------------------------------------
+
+RATE_FACT = "state-42-solution-1-tradeoff-row-f_3-column-f_2"
+
+
+def _tradeoff_rate_context() -> EvidenceContext:
+    objectives = [
+        {"symbol": "f_1", "name": "WQCity", "maximize": True, "ideal": 6.2, "nadir": 4.8},
+        {"symbol": "f_2", "name": "WQBorder", "maximize": True, "ideal": 3.44, "nadir": 2.9},
+        {"symbol": "f_3", "name": "RFish", "maximize": True, "ideal": 7.5, "nadir": 0.0},
+    ]
+    source = {"state_id": 42, "solution_index": 1}
+    return EvidenceContext(
+        state_id=42,
+        facts=[
+            EvidenceFact(
+                evidence_id="state-42-problem-context",
+                kind="problem_context",
+                value={"name": "river", "objectives": objectives},
+                source={"state_id": 42, "field": "problem"},
+            ),
+            EvidenceFact(
+                evidence_id="state-42-solution-1-objective-f_2",
+                kind="objective_value",
+                value={"symbol": "f_2", "name": "WQBorder", "value": 2.956},
+                source={**source, "field": "objective"},
+            ),
+            EvidenceFact(
+                evidence_id="state-42-solution-1-objective-f_3",
+                kind="objective_value",
+                value={"symbol": "f_3", "name": "RFish", "value": 7.02},
+                source={**source, "field": "objective"},
+            ),
+            EvidenceFact(
+                evidence_id=RATE_FACT,
+                kind="tradeoff",
+                value={
+                    "row_symbol": "f_3",
+                    "row_name": "RFish",
+                    "column_symbol": "f_2",
+                    "column_name": "WQBorder",
+                    "value": -59.37,
+                },
+                source={**source, "field": "derived"},
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        'what is means "Improving RFish by one unit will impair WQBorder by approximately 59.37 units."',
+        "Explain the tradeoff rate between RFish and WQBorder",
+        "What does it mean that improving f_3 impairs f_2?",
+    ],
+)
+def test_tradeoff_rate_meaning_is_explained_from_evidence(message: str) -> None:
+    """A question about the panel's Tradeoff Rate sentence gets a plain-language, evidence-backed meaning."""
+    outcome = GroundedChatService(client=None).respond(
+        message, context=_tradeoff_rate_context(), profile=None, focus_solution_index=1
+    )
+
+    assert outcome.status == "verified"
+    assert outcome.intent == "calculation"
+    assert RATE_FACT in outcome.cited_evidence_ids
+    text = outcome.answer.answer
+    assert "for every unit RFish improves, WQBorder worsens by about 59.37 units" in text
+    assert "improving RFish by 0.01 would cost WQBorder about 0.59" in text
+    assert "local, straight-line estimate" in text
+    assert "Computed fallback" not in text
+
+
+def test_impair_wording_routes_to_tradeoffs() -> None:
+    """The panel's "impair" wording is a trade-off question, not an objective-value lookup."""
+    assert classify_intent("Improving RFish by one unit will impair WQBorder") == "calculation"
+
+
+def test_tradeoff_meaning_without_matching_pair_is_not_invented() -> None:
+    """With only one objective named there is no pair to interpret, so the deterministic path stays out."""
+    outcome = GroundedChatService(client=None).respond(
+        "What does the RFish trade-off rate mean?",
+        context=_tradeoff_rate_context(),
+        profile=None,
+        focus_solution_index=1,
+    )
+
+    assert outcome.reason != "deterministic_tradeoff_interpretation"

@@ -7,6 +7,7 @@ from crossing the trusted boundary.
 """
 
 import json
+import math
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal, Protocol
@@ -236,6 +237,12 @@ class GroundedChatService:
             # problem context) must not be presented as an answer. Decided before, and independent of, the model.
             availability = _focused_facts(context, focus_solution_index, {"explanation_availability"})
             return _render_fallback(intent, "explanation_availability", availability[:1], TRADEOFFS_UNAVAILABLE_REASON)
+        if intent == "calculation" and (
+            interpretation := _tradeoff_meaning_outcome(message, context, focus_solution_index)
+        ):
+            # The model may only cite the raw matrix entry, which cannot explain the panel sentence. The meaning
+            # is rendered from the same evidence the panel uses, so no model prose crosses the trusted boundary.
+            return interpretation
         if self._client is None or profile is None:
             return _fallback_outcome(
                 context,
@@ -476,6 +483,8 @@ def _calculation_fallback(
         if multipliers:
             return _render_fallback(intent, "lagrange_multiplier", multipliers, reason)
     facts = _focused_facts(context, focus_solution_index, {"tradeoff"})
+    if pair_fact := _tradeoff_pair_fact(message, context, focus_solution_index):
+        return _render_fallback(intent, "tradeoff", [pair_fact], reason)
     if requested_symbol is not None:
         facts = [
             fact
@@ -611,6 +620,162 @@ def _requested_objective_symbol(message: str, context: EvidenceContext) -> str |
             if isinstance(name, str) and isinstance(symbol, str) and name.casefold() in folded:
                 return symbol
     return None
+
+
+_MEANING_QUESTION = re.compile(
+    r"\bmean(?:s|ing|t)?\b|\binterpret\w*|\bexplain\w*|\bunderstand\w*|\bwhat\s+(?:does|is)\s+(?:this|that|it)\b"
+    r"|\bin\s+(?:simple|plain)\s+(?:terms|words|english)\b|\b(?:trade[\s-]?off\s+)?rate\b",
+    re.IGNORECASE,
+)
+
+
+def _mentioned_objectives(message: str, context: EvidenceContext) -> list[str]:
+    """Objective symbols named in the message (by symbol or problem name), in order of first appearance."""
+    positions: dict[str, int] = {}
+    for match in re.finditer(r"\bf_?(\d+)\b", message, re.IGNORECASE):
+        positions.setdefault(f"f_{match.group(1)}", match.start())
+    folded = message.casefold()
+    for objective in _problem_objectives(context):
+        name, symbol = objective.get("name"), objective.get("symbol")
+        if isinstance(name, str) and isinstance(symbol, str) and name:
+            index = folded.find(name.casefold())
+            if index >= 0 and index < positions.get(symbol, len(folded) + 1):
+                positions[symbol] = index
+    return [symbol for symbol, _ in sorted(positions.items(), key=lambda item: item[1])]
+
+
+def _problem_objectives(context: EvidenceContext) -> list[dict[str, Any]]:
+    for fact in context.facts:
+        if fact.kind == "problem_context" and isinstance(fact.value.get("objectives"), list):
+            return [objective for objective in fact.value["objectives"] if isinstance(objective, dict)]
+    return []
+
+
+def _tradeoff_pair_fact(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None,
+) -> EvidenceFact | None:
+    """The trade-off fact for "improve the first named objective, impair the second", when both are named."""
+    mentioned = _mentioned_objectives(message, context)
+    if len(mentioned) < 2:
+        return None
+    improved, impaired = mentioned[0], mentioned[1]
+    return next(
+        (
+            fact
+            for fact in _focused_facts(context, focus_solution_index, {"tradeoff"})
+            if fact.value.get("row_symbol") == improved
+            and fact.value.get("column_symbol") == impaired
+            and isinstance(fact.value.get("value"), (int, float))
+        ),
+        None,
+    )
+
+
+def _tradeoff_meaning_outcome(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None,
+) -> ChatOutcome | None:
+    """Explain a Tradeoff Rate sentence in plain language, using only server evidence and server arithmetic."""
+    if not _MEANING_QUESTION.search(message):
+        return None
+    fact = _tradeoff_pair_fact(message, context, focus_solution_index)
+    if fact is None:
+        return None
+    text, cited = _render_tradeoff_meaning(fact, context)
+    claim = AnswerClaim(text=text, claim_type="tradeoff", evidence_ids=[fact.evidence_id])
+    return ChatOutcome(
+        answer=GroundedAnswer(
+            answer=text,
+            claims=[claim],
+            uncertainty="none",
+            follow_up_questions=["Which trade-off estimates are available?", "Which objectives are active?"],
+        ),
+        status="verified",
+        intent="calculation",
+        reason="deterministic_tradeoff_interpretation",
+        cited_evidence_ids=cited,
+    )
+
+
+def _format_amount(value: float) -> str:
+    """Round like the panel: two decimals for ordinary values, significant digits for tiny ones."""
+    magnitude = abs(value)
+    if magnitude == 0:
+        return "0"
+    if magnitude < 0.01:
+        return f"{magnitude:.3g}"
+    return f"{magnitude:.2f}".rstrip("0").rstrip(".") if magnitude < 1000 else f"{magnitude:.4g}"
+
+
+def _format_signed(value: float) -> str:
+    return ("-" if value < 0 else "") + _format_amount(value)
+
+
+def _render_tradeoff_meaning(fact: EvidenceFact, context: EvidenceContext) -> tuple[str, list[str]]:
+    """Render what "improving X by one unit impairs Y by about N units" means at the selected solution."""
+    value = fact.value
+    row, column = str(value.get("row_symbol")), str(value.get("column_symbol"))
+    row_name = str(value.get("row_name") or row)
+    column_name = str(value.get("column_name") or column)
+    rate = abs(float(value["value"]))
+    solution_index = fact.source.get("solution_index")
+    solution = f"solution {solution_index + 1}" if isinstance(solution_index, int) else "the selected solution"
+    cited = [fact.evidence_id]
+
+    objectives = {str(o.get("symbol")): o for o in _problem_objectives(context)}
+    current: dict[str, float] = {}
+    for other in context.facts:
+        if (
+            other.kind == "objective_value"
+            and other.source.get("solution_index") == solution_index
+            and other.value.get("symbol") in {row, column}
+            and isinstance(other.value.get("value"), (int, float))
+        ):
+            current[str(other.value["symbol"])] = float(other.value["value"])
+            cited.append(other.evidence_id)
+
+    def describe(symbol: str, name: str) -> str:
+        objective = objectives.get(symbol, {})
+        direction = "higher is better" if objective.get("maximize") else "lower is better"
+        now = f", currently {_format_signed(current[symbol])}" if symbol in current else ""
+        return f"{name} ({symbol}; {direction}{now})" if objective else f"{name} ({symbol}{now})"
+
+    rate_text = _format_amount(rate)
+    parts = [
+        f"At {solution}, the solution sits on the Pareto front, so {describe(row, row_name)} cannot get better "
+        f"without {describe(column, column_name)} getting worse. The Tradeoff Rate {rate_text} is the exchange "
+        f"rate between them at this exact point: for every unit {row_name} improves, {column_name} worsens by "
+        f"about {rate_text} units. XNIMBUS computes it from the solver's Lagrange multipliers as "
+        f"-lambda_{column}/lambda_{row}.",
+    ]
+    if rate > 0:
+        step = min(1.0, 10 ** math.floor(math.log10(1 / rate)))
+        if step < 1:
+            parts.append(
+                f"Read it as a ratio for small steps: improving {row_name} by {_format_amount(step)} would cost "
+                f"{column_name} about {_format_amount(step * rate)}."
+            )
+    column_objective = objectives.get(column, {})
+    ideal, nadir = column_objective.get("ideal"), column_objective.get("nadir")
+    if isinstance(ideal, (int, float)) and isinstance(nadir, (int, float)) and rate > abs(ideal - nadir) > 0:
+        if fact_id := next((f.evidence_id for f in context.facts if f.kind == "problem_context"), None):
+            cited.append(fact_id)
+        parts.append(
+            f"It is a local, straight-line estimate, not a forecast for big moves: {column_name} only spans "
+            f"{_format_amount(abs(ideal - nadir))} units between its ideal and nadir values, so a full one-unit "
+            f"change in {row_name} is outside what this estimate can describe."
+        )
+    else:
+        parts.append("It is a local, straight-line estimate that holds for small changes around this solution.")
+    parts.append(
+        f"A large rate means {row_name} is expensive to improve in terms of {column_name} here; a small rate means "
+        "it is cheap (each objective is measured in its own units). To see the actual effect, set "
+        f"{row_name} to improve and {column_name} to impair in the classification, then Iterate."
+    )
+    return " ".join(parts), cited
 
 
 def _render_fallback(
@@ -804,7 +969,9 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
             r"\btrade[\s-]?offs?\b|\bcalculat\w*|\bhow\s+(?:much|many)\b|\bmultipliers?\b"
             # Implicit trade-off questions: "how does improving f_1 affect f_2?", "what does it cost in f_2?"
             r"|\b(?:improv|worsen|chang|increas|decreas|rais|lower|reduc)\w*\b.*\b(?:affect|impact|cost)\w*\b"
-            r"|\bgive\s+up\b|\bsacrific\w*|\bat\s+the\s+(?:cost|expense)\s+of\b",
+            r"|\bgive\s+up\b|\bsacrific\w*|\bat\s+the\s+(?:cost|expense)\s+of\b"
+            # The panel's own wording: "Improving X by one unit will impair Y by approximately N units."
+            r"|\bimpair\w*|\b(?:per|by\s+one)\s+unit\b",
             re.IGNORECASE,
         ),
     ),
