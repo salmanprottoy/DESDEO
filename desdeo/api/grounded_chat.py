@@ -524,7 +524,13 @@ class GroundedChatService:
             if verification.accepted:
                 verifier_reasons.extend(verification.dropped_reasons)
                 if self._mode == "prose":
-                    candidate = _keep_claims(candidate, verification.kept_claim_indices)
+                    candidate = _keep_claims(
+                        candidate,
+                        verification.kept_claim_indices,
+                        complete=_kept_claims_still_answer(
+                            candidate, verification.kept_claim_indices, model_context, intent=intent, question=message
+                        ),
+                    )
                     trusted_answer = render_prose_answer(candidate, intent=intent)
                 else:
                     trusted_answer = render_verified_answer(candidate, model_context, intent=intent)
@@ -2208,11 +2214,44 @@ def _why_answer_error(claims: list[AnswerClaim], facts_by_id: dict[str, Evidence
     return "No kept reason is about the objective the question asks about."
 
 
-def _keep_claims(answer: GroundedAnswer, kept: list[int]) -> GroundedAnswer:
-    """Drop the claims that failed verification; an answer that lost claims is at most partial."""
+def _keep_claims(answer: GroundedAnswer, kept: list[int], *, complete: bool = False) -> GroundedAnswer:
+    """Drop the claims that failed verification; an answer that lost claims is partial unless still ``complete``."""
     claims = [answer.claims[index] for index in kept]
-    uncertainty = answer.uncertainty if len(claims) == len(answer.claims) else "partial"
+    lost = len(claims) < len(answer.claims)
+    uncertainty = "partial" if lost and not complete else answer.uncertainty
     return answer.model_copy(update={"claims": claims, "uncertainty": uncertainty})
+
+
+def _kept_claims_still_answer(
+    answer: GroundedAnswer, kept: list[int], context: EvidenceContext, *, intent: Intent, question: str
+) -> bool:
+    """Whether dropping the failed claims removed wording but no information.
+
+    Most dropped claims are extra sentences (a "because" sentence, a wrong "near its worst value") about
+    evidence the kept claims already cite; the partial note then read as if the question was only half
+    answered (51 of 70 partial v6 answers in Roihu job 3578423 cited all the expected evidence). A drop keeps
+    the answer partial when a removed claim cited evidence no kept claim cites, when the rules did not
+    recognise the question, or when an objective the question names is not covered by the kept claims.
+    """
+    if intent == "unsupported":
+        return False
+    kept_ids = {evidence_id for index in kept for evidence_id in answer.claims[index].evidence_ids}
+    lost_ids = {
+        evidence_id
+        for index, claim in enumerate(answer.claims)
+        if index not in kept
+        for evidence_id in claim.evidence_ids
+    }
+    if not lost_ids <= kept_ids:
+        return False
+    facts = {fact.evidence_id: fact for fact in context.facts}
+    covered = {
+        symbol
+        for evidence_id in kept_ids
+        if evidence_id in facts
+        for symbol in fact_objectives(facts[evidence_id], context.facts)
+    }
+    return set(_mentioned_objectives(question, context)) <= covered
 
 
 PARTIAL_NOTE = "I can answer only part of this question from the evidence I could check."

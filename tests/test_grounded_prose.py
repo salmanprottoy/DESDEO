@@ -121,15 +121,37 @@ def test_prose_mode_shows_the_models_verified_sentences() -> None:
     assert [claim.role for claim in outcome.answer.claims] == ["fact", "interpretation", "guidance"]
 
 
-def test_prose_mode_drops_a_failing_sentence_and_marks_the_answer_partial() -> None:
-    """One bad sentence is removed; the verified rest is still shown, as a partial answer."""
+def test_prose_mode_drops_a_failing_extra_sentence_without_calling_the_answer_partial() -> None:
+    """A bad extra sentence is removed; the rest still answers the question, so no partial note is added."""
     advice = _claim("You should choose solution 2 because it is the best solution.", [RATE])
 
     outcome = _respond(_Client(_answer(GOOD_INTERPRETATION, advice)))
 
-    assert outcome.status == "partial"
-    assert outcome.answer.answer == f"{GOOD_INTERPRETATION['text']} {PARTIAL_NOTE}"
+    assert outcome.status == "verified"
+    assert outcome.answer.answer == GOOD_INTERPRETATION["text"]
     assert any("recommend" in reason or "causal" in reason for reason in outcome.verifier_reasons)
+
+
+def test_a_drop_that_loses_a_named_objective_marks_the_answer_partial() -> None:
+    """When the only sentence about an objective the question names is removed, the answer is partial."""
+    rfish = _claim("RFish is currently 7.02.", [F3], claim_type="objective_value", role="fact")
+    bad_border = _claim(
+        "WQBorder is 2.96 because the solver is optimal.", [F2], claim_type="objective_value", role="fact"
+    )
+
+    outcome = _respond(_Client(_answer(rfish, bad_border)), "What are RFish and WQBorder now?")
+
+    assert outcome.status == "partial"
+    assert outcome.answer.answer == f"{rfish['text']} {PARTIAL_NOTE}"
+
+
+def test_a_drop_from_an_unrecognised_question_marks_the_answer_partial() -> None:
+    """If the rules did not recognise the question, a removed sentence may have been the answer."""
+    advice = _claim("You should keep RFish at 7.02.", [F3], claim_type="objective_value", role="fact")
+
+    outcome = _respond(_Client(_answer(GOOD_FACT, advice)), "Anything on RFish against WQBorder?")
+
+    assert outcome.status == "partial" and outcome.answer.answer.endswith(PARTIAL_NOTE)
 
 
 def test_a_complete_answer_has_no_partial_note() -> None:
