@@ -327,3 +327,30 @@ def test_prose_prompt_lists_objective_positions() -> None:
     )
 
     assert '"position": "nearer_nadir"' in prompt
+
+
+def test_a_tradeoff_sentence_must_name_its_own_objectives() -> None:
+    """The right rate attached to the wrong objective is rejected (v6 Llama wif-02)."""
+    context = _context()
+    problem = context.facts[0]
+    objectives = [*problem.value["objectives"], {"symbol": "f_4", "name": "CityTax", "maximize": True}]
+    context.facts[0] = problem.model_copy(update={"value": {**problem.value, "objectives": objectives}})
+    wrong = _claim("WQBorder worsens by about 59.37 units for each unit of CityTax that is relaxed.", [RATE])
+    right = _claim("WQBorder worsens by about 59.37 units for each unit RFish improves.", [RATE])
+
+    rejected = verify_grounded_answer(_answer(wrong), context, mode="prose")
+    accepted = verify_grounded_answer(_answer(right), context, mode="prose")
+
+    assert not rejected.accepted
+    assert "names f_4, but no cited fact is about it" in rejected.reason
+    assert accepted.accepted
+
+
+def test_a_fact_sentence_may_not_name_an_objective_it_does_not_cite() -> None:
+    """A sentence citing only RFish's value cannot also talk about WQBorder."""
+    claim = _claim("RFish is currently 7.02, ahead of WQBorder.", [F3], claim_type="objective_value", role="fact")
+
+    result = verify_grounded_answer(_answer(claim), _context(), mode="prose")
+
+    assert not result.accepted
+    assert "names f_2" in result.reason

@@ -269,6 +269,11 @@ def reason_is_about(text: str, cited: list[EvidenceFact], all_facts: Iterable[Ev
     return symbol in named or any(fact.value.get("symbol") == symbol for fact in cited)
 
 
+def named_objectives(text: str, all_facts: Iterable[EvidenceFact]) -> set[str]:
+    """Symbols of the objectives a text names, by problem name or symbol."""
+    return _mention_symbols(text, _objectives(all_facts))
+
+
 def _asked_objective(question: str, objectives: dict[str, dict[str, Any]]) -> str | None:
     named = _mentions(question, objectives)
     return named[0][2] if named else None

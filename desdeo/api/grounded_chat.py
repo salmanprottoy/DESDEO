@@ -36,6 +36,7 @@ from desdeo.api.attribution_verifier import (
     REAL_WORLD,
     asked_objective,
     attribution_error,
+    named_objectives,
     reason_is_about,
     why_claim_error,
 )
@@ -1877,7 +1878,23 @@ def _claim_error(
             return violation
         if contradiction := position_contradiction(claim.text, cited, list(facts_by_id.values())):
             return contradiction
-    return _reason_error(claim, cited, list(facts_by_id.values()), why_question)
+    if error := _reason_error(claim, cited, list(facts_by_id.values()), why_question):
+        return error
+    # Last, so the more specific why-answer messages above are the ones reported.
+    shown = mode == "prose" or claim.role != "fact"
+    return _named_objective_error(claim.text, cited, list(facts_by_id.values())) if shown else None
+
+
+def _named_objective_error(text: str, cited: list[EvidenceFact], all_facts: list[EvidenceFact]) -> str | None:
+    """Every objective a shown sentence names must be one its cited facts are about.
+
+    A trade-off sentence that names a different pair passes the number check, since the rate is right
+    (v6 Llama wif-02: "WQCity will worsen by about 20.7 units for each unit of CityTax" citing WQCity/RFish).
+    """
+    covered = {symbol for fact in cited for symbol in fact_objectives(fact, all_facts)}
+    if uncovered := sorted(named_objectives(text, all_facts) - covered):
+        return f"The sentence names {', '.join(uncovered)}, but no cited fact is about it."
+    return None
 
 
 def _reason_error(

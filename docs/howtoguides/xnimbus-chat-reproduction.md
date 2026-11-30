@@ -241,6 +241,8 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
   about the evidence (guidance such as "use the sliders" alone is not), and when the question names an
   objective a kept statement must cite a fact about it. Otherwise the server's own answer is shown. A partial
   answer ends with "I can answer only part of this question from the evidence I could check."
+- Every objective a shown sentence names must be one its cited facts are about, so a correct trade-off rate
+  attached to another objective ("for each unit of CityTax" citing the WQCity/RFish trade-off) is removed.
 - Questions asking for the exact value of a new solution ("if I set RFish to 7, what exactly would
   WQCity be?") are declined: a local trade-off cannot give it.
 - Questions about an objective the problem does not have ("what is f_5?") are declined
