@@ -290,7 +290,7 @@ export function computeTradeoffs(
             if (obj_i.symbol !== obj_j.symbol) {
                 const lambda_i = lambdas[i];
                 const lambda_j = lambdas[j];
-                const tradeoff = -lambda_j / lambda_i;
+                const tradeoff = lambda_j !== 0 ? -lambda_i / lambda_j : 0; // improving i by one unit changes j by this much
                 partialTradeOffs[obj_i.symbol][obj_j.symbol] = tradeoff;
             }
         });
@@ -480,7 +480,7 @@ export function normalizeTradeoffs(
       if (i !== j) {
         const lambda_j = lambdas[j];
         // tradeoff = -(lambda_j) / (lambda_i)
-        const tradeoff = -lambda_j / lambda_i;
+        const tradeoff = lambda_j !== 0 ? -lambda_i / lambda_j : 0; // improving i by one unit changes j by this much
         partialTradeOffs[i][j] = tradeoff;
       }
     }

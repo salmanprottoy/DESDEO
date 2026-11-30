@@ -228,17 +228,19 @@ def _multiplier(facts: list[EvidenceFact], names: dict[str, str]) -> str:
 def _tradeoff(facts: list[EvidenceFact], names: dict[str, str]) -> str:
     sentences = []
     for solution, group in _by_solution(facts).items():
-        values = [
-            f"{_name(f.value.get('row_symbol'), names)} against {_name(f.value.get('column_symbol'), names)} "
-            f"{num(f.value.get('value'))}"
-            for f in group
-        ]
-        sentences.append(
-            f"In {solution}, the local trade-off values (ratios of Lagrange multipliers) are {_and(values)}."
-        )
+        parts = []
+        for f in group:
+            row, column = _name(f.value.get("row_symbol"), names), _name(f.value.get("column_symbol"), names)
+            value = f.value.get("value")
+            # Negative entries (the usual case) mean the column objective gets worse, whatever its direction.
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+                parts.append(f"improving {row} by one unit makes {column} worse by about {num(-value)} units")
+            else:
+                parts.append(f"the estimate for improving {row} against {column} is {num(value)}")
+        sentences.append(f"In {solution}, {_and(parts)}.")
     return " ".join(sentences) + (
-        " Their sign convention has not been validated yet, so the chat does not turn them into a cost of "
-        "improving one objective."
+        " These are local estimates from the solver's Lagrange multipliers: they hold for small changes and do "
+        "not predict the values of a new solution."
     )
 
 

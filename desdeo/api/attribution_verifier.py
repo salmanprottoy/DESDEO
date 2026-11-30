@@ -235,7 +235,7 @@ def why_claim_error(  # noqa: PLR0911 - one return per rule keeps each message n
     objectives = _objectives(all_facts)
     mentions = _mentions(text, objectives)
     if any(fact.kind == "tradeoff" for fact in cited):
-        return "Trade-off rates are not used in why-answers until their sign convention is validated."
+        return "Trade-off rates are local estimates at one solution, not reasons for a change; why-answers skip them."
     if role != "attribution" and _CONNECTIVE.search(text):
         return "Only attribution claims may give a reason or a consequence."
     if _COUNTERFACTUAL.search(text):

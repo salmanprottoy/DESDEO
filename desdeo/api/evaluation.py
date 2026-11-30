@@ -268,7 +268,7 @@ def _numbers_consistent(
         cited = [facts_by_id[evidence_id] for evidence_id in claim.evidence_ids if evidence_id in facts_by_id]
         cited_all.extend(cited)
         extra = (
-            []
+            [derived[e]["rate"] for e in claim.evidence_ids if "rate" in derived.get(e, {})]
             if claim.role == "fact"
             else [value for evidence_id in claim.evidence_ids for value in derived.get(evidence_id, {}).values()]
         )

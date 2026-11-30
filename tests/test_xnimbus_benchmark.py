@@ -12,6 +12,7 @@ DATASETS = Path(__file__).resolve().parents[1] / "datasets"
 BENCHMARK = DATASETS / "xnimbus_chat_benchmark_v3.json"
 BENCHMARK_V4 = DATASETS / "xnimbus_chat_benchmark_v4.json"
 BENCHMARK_V5 = DATASETS / "xnimbus_chat_benchmark_v5.json"
+BENCHMARK_V6 = DATASETS / "xnimbus_chat_benchmark_v6.json"
 V3_CATEGORIES = {
     "explanation",
     "comparison",
@@ -34,6 +35,7 @@ def _load(path: Path) -> BenchmarkFile:
         (BENCHMARK, V3_CATEGORIES),
         (BENCHMARK_V4, V3_CATEGORIES | {"attribution"}),
         (BENCHMARK_V5, V3_CATEGORIES | {"attribution"}),
+        (BENCHMARK_V6, V3_CATEGORIES | {"attribution"}),
     ],
 )
 def test_benchmark_loads_and_references_existing_evidence(path: Path, categories: set[str]) -> None:
@@ -85,7 +87,7 @@ class _NoModel:
         raise AssertionError("why-questions must not call the model")
 
 
-@pytest.mark.parametrize("path", [BENCHMARK_V4, BENCHMARK_V5])
+@pytest.mark.parametrize("path", [BENCHMARK_V4, BENCHMARK_V5, BENCHMARK_V6])
 def test_why_cases_are_answered_from_reasons_or_refused(path: Path) -> None:
     """Answerable why-cases cite all expected reason facts; the others show no answer."""
     benchmark = _load(path)
@@ -119,3 +121,17 @@ def test_v5_extends_v4_with_phase_3_reasons() -> None:
         "why-15",
         "why-16",
     }, v4_cases
+
+
+def test_v6_only_corrects_the_tradeoff_orientation() -> None:
+    """v6 = v5 with each trade-off value replaced by its reciprocal (-lambda_row / lambda_column)."""
+    v5, v6 = _load(BENCHMARK_V5), _load(BENCHMARK_V6)
+    assert [case.model_dump() for case in v5.cases] == [case.model_dump() for case in v6.cases]
+    old = {fact.evidence_id: fact for fact in v5.context.facts}
+    new = {fact.evidence_id: fact for fact in v6.context.facts}
+    assert set(old) == set(new)
+    changed = [key for key in old if old[key] != new[key]]
+    assert changed and all(new[key].kind == "tradeoff" for key in changed)
+    for key in changed:
+        assert new[key].value["value"] == pytest.approx(1 / old[key].value["value"])
+        assert new[key].value["formula"] == "-lambda_row/lambda_column"

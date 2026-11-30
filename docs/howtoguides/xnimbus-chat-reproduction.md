@@ -111,20 +111,22 @@ missing `+page.svelte`).
 
 The benchmark is one XNIMBUS iteration on the four-objective river pollution problem, solved with
 Ipopt, plus 56 labelled questions about it. The committed file is
+`datasets/xnimbus_chat_benchmark_v6.json`. It equals v5 except for the four trade-off facts, whose values
+are now `-λ_row / λ_column` (the reciprocal of the v5 values; see "Trade-off convention" below). v5 is
 `datasets/xnimbus_chat_benchmark_v5.json`: the v4 snapshot unchanged, plus the Phase 3 reason facts
 (`binding_bound`, `pareto_property`, `preference_change`) and 4 why-questions about classification
 limits and the Pareto property (`why-13` to `why-16`). The v4 questions are unchanged except `why-10`
 (the previous iteration), which becomes answerable: the previous iteration's solution is the one the
 decision maker classified.
-The v4 file (`a554305a…53be`) and the v3 file (`ad7e402c…f005`) are kept for the reported runs. To
-check v5:
+The v5 file (`22bac954…2abc`), the v4 file (`a554305a…53be`) and the v3 file (`ad7e402c…f005`) are kept
+for the reported runs. To check v6:
 
 ```bash
-uv run python scripts/xnimbus_eval/build_benchmark.py --out /tmp/v5-rebuild.json
-shasum -a 256 datasets/xnimbus_chat_benchmark_v5.json /tmp/v5-rebuild.json
+uv run python scripts/xnimbus_eval/build_benchmark.py --out /tmp/v6-rebuild.json
+shasum -a 256 datasets/xnimbus_chat_benchmark_v6.json /tmp/v6-rebuild.json
 ```
 
-Both lines should show `22bac954…2abc`. A different Ipopt build or platform can change solver output
+Both lines should show `b3406890…3e72`. A different Ipopt build or platform can change solver output
 in the last digits; then the checksums differ. Use the committed file for comparisons and report the
 rebuilt numbers separately.
 
@@ -132,6 +134,21 @@ How the snapshot is made: starting point from `generate_starting_point`, then a 
 improves WQCity (f_1) by 0.1 and lets RFish (f_3) worsen by 1.0, solved for 2 solutions (NIMBUS and
 STOM). Multipliers, trade-offs and active objectives are computed with the same functions as the
 XNIMBUS explanation panel (`desdeo/api/routers/xnimbus.py`).
+
+**Trade-off convention.** `tradeoff[i][j] = -λ_i / λ_j` means: improving objective i by one unit changes
+objective j by about `tradeoff[i][j]` units (negative: j gets worse). Until 30 November 2026 the code used
+`-λ_j / λ_i`, the reciprocal, while the panel text gave the reading above. The check is:
+
+```bash
+uv run python scripts/xnimbus_eval/validate_tradeoffs.py --delta 1e-4
+```
+
+It re-solves the benchmark iteration and, for each pair of active objectives, solves an epsilon-constraint
+problem that improves one objective by `delta` and keeps the others. Expected: improving WQCity by one unit
+changes RFish by about -20.70 in solution 1 (panel -20.69) and -27.45 in solution 2 (panel -27.43). The
+reverse direction (improving RFish) ends with Ipopt reporting infeasibility; its numbers agree as well but
+are not used as evidence. Data from the reported run:
+`scripts/xnimbus_eval/results/tradeoff-validation-2026-11-30.json`.
 
 ## 7. Run the benchmark
 
@@ -204,9 +221,10 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
 ## 10. Behaviour to expect
 
 - The chat quotes the same multipliers, trade-offs and active objectives as the XNIMBUS panel.
-- In the running application, trade-off questions are answered with an abstention
-  (`actual_solver_unknown`): the request does not carry which solver produced the solution, and the
-  chat does not quote trade-offs without that. The benchmark passes the solver explicitly.
+- Trade-off questions are answered for active objectives. The chat finds the solver the way the XNIMBUS
+  solve does (the state's solver, else the problem's solver metadata, else `guess_best_solver`); if none
+  is registered it abstains (`actual_solver_unknown`). Why-answers never use trade-off rates: a rate is a
+  local estimate at one solution, not a reason for a change.
 - Questions asking for the exact value of a new solution ("if I set RFish to 7, what exactly would
   WQCity be?") are declined: a local trade-off cannot give it.
 - Questions about an objective the problem does not have ("what is f_5?") are declined
@@ -226,5 +244,6 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
 | `desdeo/api/routers/xnimbus_chat.py` | `/method/xnimbus/chat` and `/chat/models`, persistence, audit |
 | `desdeo/api/evaluation.py` | Benchmark model, metrics, provenance |
 | `scripts/xnimbus_eval/` | Benchmark builder, runner, API smoke test |
-| `datasets/xnimbus_chat_benchmark_v5.json` | Benchmark used for this branch (v3 and v4 kept for earlier runs) |
+| `datasets/xnimbus_chat_benchmark_v6.json` | Benchmark used for this branch (v3 to v5 kept for earlier runs) |
+| `scripts/xnimbus_eval/validate_tradeoffs.py` | Numerical check of the trade-off convention |
 | `webui/src/lib/components/custom/xnimbus/xnimbus-chat.svelte` | Chat panel |

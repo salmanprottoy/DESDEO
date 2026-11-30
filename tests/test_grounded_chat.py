@@ -953,7 +953,7 @@ def _named_claim(claim_type: str, fact: EvidenceFact) -> str:
                 "column_name": "DO municipality",
                 "value": 0.5,
             },
-            "DO city against DO municipality 0.5",
+            "the estimate for improving DO city against DO municipality is 0.5",
         ),
         (
             "comparison",

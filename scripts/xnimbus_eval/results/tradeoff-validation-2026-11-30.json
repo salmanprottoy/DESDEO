@@ -1,0 +1,45 @@
+{
+  "delta": 0.0001,
+  "rows": [
+    {
+      "solution": 1,
+      "scalarization": "NIMBUS",
+      "i": "f_1",
+      "j": "f_3",
+      "panel": -0.0483440166858527,
+      "panel_reciprocal": -20.68508304757056,
+      "observed": -20.695756128167243,
+      "solver_ok": true
+    },
+    {
+      "solution": 1,
+      "scalarization": "NIMBUS",
+      "i": "f_3",
+      "j": "f_1",
+      "panel": -20.68508304757056,
+      "panel_reciprocal": -0.0483440166858527,
+      "observed": -0.048345388664758335,
+      "solver_ok": false
+    },
+    {
+      "solution": 2,
+      "scalarization": "STOM",
+      "i": "f_1",
+      "j": "f_3",
+      "panel": -0.036450038761158134,
+      "panel_reciprocal": -27.43481307530513,
+      "observed": -27.451197573559256,
+      "solver_ok": true
+    },
+    {
+      "solution": 2,
+      "scalarization": "STOM",
+      "i": "f_3",
+      "j": "f_1",
+      "panel": -27.43481307530513,
+      "panel_reciprocal": -0.036450038761158134,
+      "observed": -0.03645084779098437,
+      "solver_ok": false
+    }
+  ]
+}

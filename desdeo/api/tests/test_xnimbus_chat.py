@@ -1,6 +1,7 @@
 """End-to-end tests for the grounded XNIMBUS chat endpoint, with a fake language model."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 from fastapi import status
@@ -15,6 +16,8 @@ from desdeo.api.models.generic_states import StateDB, StateKind
 from desdeo.api.models.preference import ReferencePoint
 from desdeo.api.models.state import NIMBUSClassificationState
 from desdeo.api.routers import xnimbus_chat
+from desdeo.api.routers.xnimbus_chat import resolve_actual_solver
+from desdeo.problem.testproblems import river_pollution_problem
 from desdeo.tools import SolverResults
 
 from .conftest import login, post_json
@@ -389,3 +392,11 @@ def test_chat_builds_full_experiment_context_from_authorized_state_lineage(
     assert data["evidence"][0]["kind"] == "history_comparison"
     assert "experiment-session" in history_client.prompts[0]
     assert f"experiment-state-{initial_state_id}-solution-0" in history_client.prompts[0]
+
+
+def test_resolve_actual_solver_follows_the_solve_endpoint():
+    """The chat names the solver the XNIMBUS solve would use: the state's, else the problem's, else the guess."""
+    problem = river_pollution_problem(five_objective_variant=False)
+    no_metadata = SimpleNamespace(problem_metadata=None)
+    assert resolve_actual_solver(SimpleNamespace(solver="scipy_de"), no_metadata, problem) == "scipy_de"
+    assert resolve_actual_solver(SimpleNamespace(solver=None), no_metadata, problem) == "pyomo_ipopt"

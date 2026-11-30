@@ -1,5 +1,7 @@
 """Tests for deterministic XNIMBUS evidence."""
 
+import pytest
+
 from desdeo.api.evidence import (
     EvidenceContext,
     EvidenceToolRegistry,
@@ -7,6 +9,7 @@ from desdeo.api.evidence import (
     build_evidence_context,
     compare_solutions,
 )
+from desdeo.api.routers.xnimbus import compute_tradeoffs
 from desdeo.problem.testproblems import river_pollution_problem
 from desdeo.tools import SolverResults
 
@@ -52,7 +55,7 @@ def test_build_evidence_context_is_scoped_and_contains_solution_facts() -> None:
     assert any(fact.kind == "active_objective" for fact in context.facts)
     tradeoff = next(fact for fact in context.facts if fact.kind == "tradeoff")
     assert tradeoff.value["semantics"] == "effective_local_matrix_entry"
-    assert tradeoff.value["formula"] == "-lambda_column/lambda_row"
+    assert tradeoff.value["formula"] == "-lambda_row/lambda_column"
     multiplier = next(fact for fact in context.facts if fact.kind == "lagrange_multiplier")
     assert multiplier.source["raw_dual_key"] == "f_1_lt"
 
@@ -300,3 +303,12 @@ def test_scaling_that_needs_a_missing_reference_point_is_unavailable() -> None:
     availability = next(fact for fact in second if fact.kind == "explanation_availability")
     assert availability.value["available"] is False
     assert availability.value["reason"] == "effective_multipliers_unavailable"
+
+
+def test_tradeoff_entry_is_change_of_column_per_unit_improvement_of_row():
+    """tradeoff[i][j] = -lambda_i / lambda_j, matching validate_tradeoffs.py (WQCity +1 -> RFish about -20.7)."""
+    matrix = compute_tradeoffs({"f_1": -0.6289, "f_2": 0.0, "f_3": -0.03041, "f_4": 0.0})
+    assert matrix["f_1"]["f_3"] == pytest.approx(-0.6289 / 0.03041)
+    assert matrix["f_3"]["f_1"] == pytest.approx(-0.03041 / 0.6289)
+    assert matrix["f_1"]["f_2"] == 0.0
+    assert matrix["f_2"]["f_1"] == 0.0

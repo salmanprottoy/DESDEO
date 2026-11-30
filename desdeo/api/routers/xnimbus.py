@@ -1012,7 +1012,11 @@ def compute_tradeoffs(
     """Compute tradeoffs matrix from filtered Lagrange multipliers.
 
     Tradeoffs represent marginal rates of substitution between objectives.
-    For objectives i and j, tradeoff[i][j] = -lambda_j / lambda_i
+    For objectives i and j, tradeoff[i][j] = -lambda_i / lambda_j: improving objective i by one unit changes
+    objective j by about tradeoff[i][j] units along the Pareto front. On the KKT condition the front's normal is
+    the vector of effective multipliers, so lambda_i * df_i + lambda_j * df_j = 0 and df_j / df_i = -lambda_i /
+    lambda_j. Checked against re-solved epsilon-constraint problems by
+    ``scripts/xnimbus_eval/validate_tradeoffs.py``.
     """
     if not filtered_multipliers:
         return None
@@ -1039,8 +1043,8 @@ def compute_tradeoffs(
                 tradeoffs[obj_i][obj_j] = 1.0
             else:
                 lambda_j = filtered_multipliers[obj_j]
-                # Tradeoff: -lambda_j / lambda_i
-                tradeoffs[obj_i][obj_j] = -lambda_j / lambda_i
+                # Tradeoff: -lambda_i / lambda_j (0 when objective j has no multiplier)
+                tradeoffs[obj_i][obj_j] = -lambda_i / lambda_j if lambda_j != 0 else 0.0
 
     return tradeoffs
 

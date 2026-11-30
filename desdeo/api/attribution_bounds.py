@@ -5,8 +5,7 @@ classified improve, improve until or keep, and ``f_i(x) <= eps_i`` for impair un
 improve-until objective is only a target in the min-max term. So, for the NIMBUS solution only, the server
 can say which of these limits the solution sits on (``binding_bound``) and whether an improve-until target
 was reached. Binding is decided from the objective values (slack), not from the Lagrange multipliers, whose
-sign and scaling conventions are not yet validated for explanations (see
-``docs/research/why-questions-explanations.md``, section 5).
+scaling depends on the subproblem, so slack is the more direct test.
 
 ``pareto_property`` records whether every pair of compared points (the classified solution and this
 iteration's solutions) shows the Pareto pattern: one objective better and another worse. It is the basis for

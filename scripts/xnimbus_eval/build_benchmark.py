@@ -5,13 +5,15 @@ are real. Re-running this script with a different solver can change the numbers;
 when the snapshot changes.
 
 Usage:
-    uv run python scripts/xnimbus_eval/build_benchmark.py [--out datasets/xnimbus_chat_benchmark_v5.json]
+    uv run python scripts/xnimbus_eval/build_benchmark.py [--out datasets/xnimbus_chat_benchmark_v6.json]
 
 v4 = v3 plus the classified solution in the evidence (so why-questions have reason facts) and
 why-question cases. v5 = v4 plus the Phase 3 reason facts (binding_bound, pareto_property,
 preference_change) and why-cases about limits, the Pareto property and the previous iteration; why-10
 becomes answerable because the previous iteration's solution is the one the DM classified.
-datasets/xnimbus_chat_benchmark_v3.json and _v4.json are kept for the reported runs.
+v6 = v5 with the corrected trade-off orientation (tradeoff[i][j] = -lambda_i / lambda_j, checked by
+validate_tradeoffs.py); only the trade-off facts' values and formula change.
+datasets/xnimbus_chat_benchmark_v3.json, _v4.json and _v5.json are kept for the reported runs.
 """
 
 import argparse
@@ -24,9 +26,9 @@ from desdeo.mcdm.nimbus import generate_starting_point, solve_sub_problems
 from desdeo.problem.testproblems import river_pollution_problem
 from desdeo.tools.pyomo_solver_interfaces import PyomoIpoptSolver
 
-VERSION = "xnimbus-chat-v5"
+VERSION = "xnimbus-chat-v6"
 STATE_ID = 1
-DEFAULT_OUT = Path(__file__).resolve().parents[2] / "datasets" / "xnimbus_chat_benchmark_v5.json"
+DEFAULT_OUT = Path(__file__).resolve().parents[2] / "datasets" / "xnimbus_chat_benchmark_v6.json"
 
 
 def _ids(prefix: str, *suffixes: str) -> set[str]:

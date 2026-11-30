@@ -39,9 +39,11 @@ from desdeo.api.model_residency import ModelSwitchError, configured_residency
 from desdeo.api.models import ChatConversation, ChatMessage, ProblemDB, StateDB, User
 from desdeo.api.models.generic_states import StateKind
 from desdeo.api.models.state import ResultInterface
+from desdeo.api.routers.problem import check_solver
 from desdeo.api.routers.user_authentication import get_current_user
 from desdeo.problem import Problem
 from desdeo.tools import SolverResults
+from desdeo.tools.utils import available_solvers, guess_best_solver
 
 from .utils import fetch_user_problem
 
@@ -61,6 +63,24 @@ class SessionContext:
     user: User
     db_session: Session
     problem_db: ProblemDB | None = None
+
+
+def resolve_actual_solver(actual_state: object, problem_db: ProblemDB, problem: Problem) -> str | None:
+    """Name of the solver that produced the state's results, chosen the way ``/method/xnimbus/solve`` chooses it.
+
+    The state's own ``solver`` wins; otherwise the problem's solver metadata (``check_solver``), otherwise
+    ``guess_best_solver``, which ``solve_sub_problems`` falls back to. ``None`` when the class is not registered.
+    """
+    stored = getattr(actual_state, "solver", None)
+    if isinstance(stored, str) and stored in available_solvers:
+        return stored
+    constructor = check_solver(problem_db=problem_db)
+    if constructor is None:
+        try:
+            constructor = guess_best_solver(problem)
+        except Exception:  # no usable solver means no trade-off evidence, not an error
+            return None
+    return next((name for name, entry in available_solvers.items() if entry["constructor"] is constructor), None)
 
 
 def get_solver_results_at(actual_state: object, index: int) -> SolverResults:
@@ -360,6 +380,7 @@ def chat(
         problem=problem,
         solver_results=solver_results,
         solution_indices=list(range(num_solutions)),
+        actual_solver=resolve_actual_solver(actual_state, problem_db, problem),
         preference=preference.model_dump() if preference is not None else None,
         reference_point=getattr(preference, "aspiration_levels", None),
         # The solution the DM classified: needed to reconstruct the classification for why-questions.

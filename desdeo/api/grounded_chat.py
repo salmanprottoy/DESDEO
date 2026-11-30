@@ -1180,9 +1180,8 @@ def _pareto_claims(message: str, context: EvidenceContext, solution_index: int |
                 evidence_ids=[fact.evidence_id for fact in changes],
             )
         )
-    # No trade-off rate here: on the river fixture the observed exchange (RFish -1.0 for WQCity +0.065) fits the
-    # reversed matrix entry, not the panel's reading, so rates are not used as reasons until the convention is
-    # validated (docs/research/why-questions-explanations.md, section 5, item 4).
+    # No trade-off rate here: a rate is a local estimate at one solution and does not explain the change between
+    # two solutions, which can be far apart on the Pareto front.
     return claims
 
 
@@ -1484,7 +1483,7 @@ def _attribution_prompt_facts(
     context: EvidenceContext, focus_solution_index: int | None, message: str
 ) -> list[EvidenceFact]:
     """Reason facts and comparisons for the solutions a why-question is about."""
-    # No trade-off rates: their sign convention is not validated for why-answers (research note, risk 4).
+    # No trade-off rates: they are local estimates, not reasons for a change (see _pareto_claims).
     kinds = set(REASON_KINDS) | {"problem_context", "comparison"}
     if _CROSS_ITERATION.search(message):
         kinds |= {"history_comparison", "iteration", "experiment_summary"}
@@ -1809,6 +1808,8 @@ def verify_grounded_answer(
             for evidence_id in claim.evidence_ids
             for value in derived.get(evidence_id, {}).values()
         ]
+        # A fact claim may state a trade-off as its magnitude (see _claim_error), so the answer text may too.
+        interpreted += [derived[key]["rate"] for key in cited_ids if "rate" in derived.get(key, {})]
         quoted = [value for value, _ in mentioned_numbers(question)]
         missing = [
             value

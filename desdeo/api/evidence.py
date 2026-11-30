@@ -351,7 +351,7 @@ def build_evidence_context(
                             "column_symbol": column_symbol,
                             "column_name": objective_names.get(column_symbol, column_symbol),
                             "value": value,
-                            "formula": "-lambda_column/lambda_row",
+                            "formula": "-lambda_row/lambda_column",
                             "semantics": "effective_local_matrix_entry",
                             "local": True,
                             "reliability": "reliable",
