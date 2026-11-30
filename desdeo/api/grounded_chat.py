@@ -50,6 +50,7 @@ from desdeo.api.grounded_prose import (
     position_contradiction,
     prose_violation,
 )
+from desdeo.api.typo_correction import correct_typos
 
 Intent = Literal[
     "explanation", "comparison", "calculation", "what_if", "history", "attribution", "action", "unsupported"
@@ -295,6 +296,10 @@ class GroundedChatService:
         focus_solution_index: int | None = None,
     ) -> ChatOutcome:
         """Return a server-rendered answer, deterministic fallback, or abstention."""
+        # Route on the typo-corrected text ("trafeoff" -> "tradeoff"), unless the original already triggers a
+        # refusal: a correction may add a route, never remove a refusal.
+        if _policy_abstention_reason(message, context) is None:
+            message, _ = correct_typos(message, context.facts)
         intent = classify_intent(message)
         # Phase 2: with model reasons enabled, in prose mode the model may write the reasons, checked by the
         # attribution rules, with the server's reasons as fallback. Off by default: the v5 Roihu run showed

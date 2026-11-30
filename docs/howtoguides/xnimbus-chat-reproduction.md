@@ -225,6 +225,9 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
   solve does (the state's solver, else the problem's solver metadata, else `guess_best_solver`); if none
   is registered it abstains (`actual_solver_unknown`). Why-answers never use trade-off rates: a rate is a
   local estimate at one solution, not a reason for a change.
+- Misspelled domain words and objective names are corrected before routing ("trafeoff" becomes "tradeoff",
+  "Rfsh" becomes "RFish"; `desdeo/api/typo_correction.py`). A word is changed only if it is one or two edits
+  from a single term and starts with the same letter; text that already triggers a refusal is routed as typed.
 - Questions asking for the exact value of a new solution ("if I set RFish to 7, what exactly would
   WQCity be?") are declined: a local trade-off cannot give it.
 - Questions about an objective the problem does not have ("what is f_5?") are declined
