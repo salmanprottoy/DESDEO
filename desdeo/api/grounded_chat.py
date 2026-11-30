@@ -17,6 +17,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from desdeo.api import fact_text
+from desdeo.api.answer_schema import answer_schema
 from desdeo.api.attribution import (
     REASON_KINDS,
     attribution_facts,
@@ -44,6 +45,7 @@ from desdeo.api.grounded_prose import (
     ROLE_RULES,
     ClaimRole,
     ExplanationMode,
+    configured_evidence_schema,
     configured_model_reasons,
     derived_values,
     objective_positions,
@@ -274,17 +276,20 @@ class GroundedChatService:
         *,
         mode: ExplanationMode = "template",
         model_reasons: bool | None = None,
+        evidence_schema: bool | None = None,
     ):
         """Create a service without owning provider configuration.
 
         ``template`` shows only server-rendered sentences; ``prose`` shows the model's own sentences after
         every one of them passes the evidence, number and wording checks. ``model_reasons`` (default: the
         ``XNIMBUS_CHAT_MODEL_REASONS`` setting, off) lets the model write why-answers in prose mode too;
-        otherwise the server writes every reason.
+        otherwise the server writes every reason. ``evidence_schema`` (default: ``XNIMBUS_CHAT_EVIDENCE_SCHEMA``,
+        off) sends clients that support it a per-turn schema limiting claims to the prompt's evidence ids and kinds.
         """
         self._client = client
         self._mode: ExplanationMode = mode
         self._model_reasons = configured_model_reasons() if model_reasons is None else model_reasons
+        self._evidence_schema = configured_evidence_schema() if evidence_schema is None else evidence_schema
 
     def respond(
         self,
@@ -360,6 +365,10 @@ class GroundedChatService:
             }
         )
         prompt = base_prompt
+        schema_kwargs: dict[str, Any] = {}
+        if self._evidence_schema and getattr(self._client, "supports_answer_schema", False):
+            turn_schema = answer_schema(model_context.facts, allow_attribution=model_writes_reasons)
+            schema_kwargs = {"answer_schema": turn_schema} if turn_schema is not None else {}
         model_answers: list[GroundedAnswer] = []
         verifier_reasons: list[str] = []
         total_latency = 0
@@ -368,7 +377,7 @@ class GroundedChatService:
 
         for attempt in range(1, MAX_GENERATION_ATTEMPTS + 1):
             try:
-                generation = self._client.generate(prompt=prompt, profile=profile)
+                generation = self._client.generate(prompt=prompt, profile=profile, **schema_kwargs)
             except ProviderResponseError as error:
                 provider_error = str(error)
                 if attempt < MAX_GENERATION_ATTEMPTS:

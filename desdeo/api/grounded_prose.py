@@ -32,6 +32,14 @@ def configured_model_reasons() -> bool:
     return os.environ.get(MODEL_REASONS_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+EVIDENCE_SCHEMA_ENV = "XNIMBUS_CHAT_EVIDENCE_SCHEMA"
+
+
+def configured_evidence_schema() -> bool:
+    """Whether models get a per-turn schema of allowed evidence ids and claim types; off unless set to 1."""
+    return os.environ.get(EVIDENCE_SCHEMA_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 FACT_GLOSSARY: dict[str, str] = {
     "problem_context": (
         "objective names, whether each is maximized or minimized, and its ideal (best reachable) and nadir "

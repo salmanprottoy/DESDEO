@@ -36,7 +36,12 @@ class OpenAICompatibleClient(GroundedLLMClient):
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
 
-    def generate(self, *, prompt: str, profile: ModelProfile) -> ModelGeneration:
+    supports_answer_schema = True
+    """Accepts a per-turn ``answer_schema`` (see ``desdeo.api.answer_schema``) for json_schema profiles."""
+
+    def generate(
+        self, *, prompt: str, profile: ModelProfile, answer_schema: dict[str, Any] | None = None
+    ) -> ModelGeneration:
         """Generate and validate one structured candidate answer."""
         response_format = profile.decoding_parameters.get("response_format", "json_object")
         if response_format == "json_schema":
@@ -45,7 +50,7 @@ class OpenAICompatibleClient(GroundedLLMClient):
                 "json_schema": {
                     "name": "xnimbus_grounded_answer",
                     "strict": True,
-                    "schema": GroundedAnswer.model_json_schema(),
+                    "schema": answer_schema or GroundedAnswer.model_json_schema(),
                 },
             }
         else:

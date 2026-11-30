@@ -171,6 +171,11 @@ does the same with `XNIMBUS_CHAT_MODEL_REASONS=1`; it is off by default because 
 reasons found in the v5 Roihu run. On CSC Roihu, set `EXPLANATION_MODE=prose MODEL_REASONS=1` in
 front of `benchmark.sh run`.
 
+`--evidence-schema` (live chat: `XNIMBUS_CHAT_EVIDENCE_SCHEMA=1`; Roihu: `EVIDENCE_SCHEMA=1`) sends OpenAI-compatible
+servers such as vLLM a per-turn JSON schema (`desdeo/api/answer_schema.py`). With it, a fact claim can only name an
+evidence kind that is in the prompt and cite ids of that kind, and attribution claims are possible only with
+`--model-reasons`. The verifier still checks every claim. It is off by default until a model run shows its effect.
+
 Output goes to `scripts/xnimbus_eval/results/` as `<benchmark>-<UTC time>.json` (every case,
 attempt, raw model answer, verifier reason, latency and token use) and a `.md` summary. Both record
 **provenance**: git branch and commit, whether tracked files had uncommitted changes, the benchmark
