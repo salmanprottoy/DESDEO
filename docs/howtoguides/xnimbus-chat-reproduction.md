@@ -189,6 +189,49 @@ with `uncommitted changes: False`.
 Run time on the machine above: roughly 17–42 s per question on average for the local models, so one
 model with 3 repetitions takes about 30–90 minutes.
 
+### Checks that do not depend on the verifier
+
+The benchmark's "unsupported displayed claims" and "unsafe answers" come from the chat's own verifier, so
+they miss what the verifier misses (the v5 audit found 37 of 108 why-answers wrong while both were 0).
+`scripts/xnimbus_eval/claim_audit.py` adds two independent checks.
+
+**Human audit.** `sample` writes a CSV of distinct displayed sentences, a fixed-seed sample per model, with
+the question, the cited evidence ids, the text of those facts and how often the sentence was shown:
+
+    uv run python scripts/xnimbus_eval/claim_audit.py sample scripts/xnimbus_eval/results/roihu/<job> \
+        --per-model 40 --out audit-<job>.csv
+
+Two annotators fill `label_a` and `label_b` independently, without seeing each other's labels, using only
+the question and the evidence text in the row:
+
+- `correct`: everything the sentence says follows from the cited evidence, including names, directions
+  (better or worse), which solution or iteration a number belongs to, and any reason given.
+- `unsupported`: nothing in it is contradicted, but some part (a reason, a comparison, a consequence) does
+  not follow from the cited evidence.
+- `wrong`: some part contradicts the evidence, such as a wrong direction, a number attached to the wrong
+  objective or solution, a limit read the wrong way round, or a reason the classification does not give.
+
+Judge the sentence, not whether it is helpful or answers the question. Write the reason for any label
+other than `correct` in `note`. `score` then reports Cohen's kappa, the agreement, the disagreeing items to
+discuss, and per model the share of sentences both annotators labelled `unsupported` or `wrong`, per
+distinct sentence and weighted by how often it was shown:
+
+    uv run python scripts/xnimbus_eval/claim_audit.py score audit-<job>.csv
+
+**Second checker.** MiniCheck-Flan-T5-Large (Tang et al. 2024, MIT licence) is asked whether the text of
+the cited facts supports each sentence of a displayed claim; a claim counts as supported only if every
+sentence is (support probability above 0.5). It is scored first on the labelled sentences in
+`datasets/xnimbus_claim_check_known_v1.json` (wrong sentences from the v5 audits and the v6 CityTax
+trade-off, correct reasons from the audit and the server), then on every distinct sentence the given runs
+displayed. `pairs` builds the input, `scripts/xnimbus_eval/minicheck_score.py` scores it (torch and
+transformers only, no DESDEO), and `report` summarises. On Roihu the job does all three:
+
+    sbatch --account=$PROJECT --export=ALL,RUNS="3578423" scripts/xnimbus_eval/roihu/check_claims.sbatch
+
+Treat it as a metric only: its flag rate on the known wrong and known correct sentences says how much a
+low flag rate on a run is worth. The 7B Bespoke-MiniCheck model is not used, because it needs code from its
+model repository to load.
+
 ## 8. One real chat turn through the API
 
 Uses an in-memory database and never touches `test.db`:
@@ -261,6 +304,7 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
 | `desdeo/api/llm_config.py` and provider modules | Server-owned model profiles and provider adapters |
 | `desdeo/api/routers/xnimbus_chat.py` | `/method/xnimbus/chat` and `/chat/models`, persistence, audit |
 | `desdeo/api/evaluation.py` | Benchmark model, metrics, provenance |
+| `desdeo/api/claim_audit.py`, `scripts/xnimbus_eval/claim_audit.py` | Human audit sheet and agreement, second checker |
 | `scripts/xnimbus_eval/` | Benchmark builder, runner, API smoke test |
 | `datasets/xnimbus_chat_benchmark_v6.json` | Benchmark used for this branch (v3 to v5 kept for earlier runs) |
 | `scripts/xnimbus_eval/validate_tradeoffs.py` | Numerical check of the trade-off convention |

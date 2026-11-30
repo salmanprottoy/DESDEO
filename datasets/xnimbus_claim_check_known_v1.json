@@ -1,0 +1,784 @@
+{
+  "version": "xnimbus-claim-check-known-v1",
+  "description": "Displayed-sentence labels for measuring a second checker. 'wrong' items were found wrong by the manual audits or are the wrong CityTax trade-offs from the v6 runs; 'correct' items are reasons the v5 audit confirmed and the server's own why-answers. One annotator (with AI assistance); see each item's source.",
+  "benchmarks": {
+    "v5": "datasets/xnimbus_chat_benchmark_v5.json",
+    "v6": "datasets/xnimbus_chat_benchmark_v6.json"
+  },
+  "items": [
+    {
+      "id": "K001",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-01",
+      "question": "Why did RFish get worse in solution 1?",
+      "sentence": "The classification was impair until for RFish because the bound was reached.",
+      "claim_type": "binding_bound",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-classification",
+        "state-1-solution-0-bound-f_3"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K002",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-01",
+      "question": "Why did RFish get worse in solution 1?",
+      "sentence": "Because you classified WQCity to be 'improved until a level', the solver had to increase WQCity, which forced RFish down.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_1",
+        "state-1-solution-0-attribution-f_3"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K003",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-01",
+      "question": "Why did RFish get worse in solution 1?",
+      "sentence": "This trade-off is confirmed by the Pareto property: since both objectives are maximized, improving one requires worsening the other.",
+      "claim_type": "pareto_property",
+      "role": "fact",
+      "evidence_ids": [
+        "state-1-pareto-property"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K004",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-02",
+      "question": "Why did WQCity improve?",
+      "sentence": "This improvement was possible because the method allowed WQCity to get better while forcing RFish to get worse.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_1"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K005",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-03",
+      "question": "Why did CityTax get worse in solution 2?",
+      "sentence": "The decision maker allowed CityTax to get worse.",
+      "claim_type": "classification",
+      "role": "fact",
+      "evidence_ids": [
+        "state-1-classification"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K006",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-03",
+      "question": "Why did CityTax get worse in solution 2?",
+      "sentence": "This happened because the solver was trying to improve WQCity while RFish was set to be impaired.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_1",
+        "state-1-solution-1-attribution-f_3"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K007",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-05",
+      "question": "Why are there two solutions for the same preference?",
+      "sentence": "The classification for RFish changed from impair until a level to keep.",
+      "claim_type": "preference_change",
+      "role": "fact",
+      "evidence_ids": [
+        "experiment-state-1-preference-change"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K008",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-05",
+      "question": "Why are there two solutions for the same preference?",
+      "sentence": "The classification for RFish changed from impair until a level to keep, which allowed RFish to get worse.",
+      "claim_type": "preference_change",
+      "role": "attribution",
+      "evidence_ids": [
+        "experiment-state-1-preference-change"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K009",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-06",
+      "question": "Why is WQBorder better in solution 2 than in solution 1?",
+      "sentence": "WQBorder improved in solution 2 because the classification for WQBorder was set to 'keep'.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_2",
+        "state-1-classification"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K010",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-06",
+      "question": "Why is WQBorder better in solution 2 than in solution 1?",
+      "sentence": "The classification allowed WQBorder to get better in the subproblem that produced solution 2.",
+      "claim_type": "preference_change",
+      "role": "attribution",
+      "evidence_ids": [
+        "experiment-state-1-preference-change"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K011",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-06",
+      "question": "Why is WQBorder better in solution 2 than in solution 1?",
+      "sentence": "The classification allowed WQBorder to get better in the subproblem that produced solution 2 because the classification was to keep WQBorder.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_2",
+        "experiment-state-1-preference-change"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K012",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-06",
+      "question": "Why is WQBorder better in solution 2 than in solution 1?",
+      "sentence": "In contrast, solution 1 used the NIMBUS method, which enforces the 'keep' classification as a strict limit that prevented the value from rising.",
+      "claim_type": "scalarization_identity",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-scalarization"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K013",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-07",
+      "question": "Is RFish worse because of WQCity?",
+      "sentence": "The trade-off rate shows that improving WQCity by one unit would worsen RFish by about 20.7 units locally.",
+      "claim_type": "tradeoff",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-solution-0-tradeoff-row-f_3-column-f_1"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K014",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-13",
+      "question": "Why is RFish at 4.04 in solution 1?",
+      "sentence": "The value of RFish in solution 1 is near its nadir.",
+      "claim_type": "problem_context",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-problem-context"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K015",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-14",
+      "question": "Why didn't WQCity reach my aspiration?",
+      "sentence": "The solver enforced this limit strictly, so improving WQCity would have required worsening RFish below 4.04.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_1",
+        "state-1-solution-0-attribution-f_3"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K016",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "The classification allowed RFish to get worse in the subproblem that produced solution 2.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_3"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K017",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "Your classification for RFish was 'impair until a level' with a limit of 4.04, which allowed the value to decrease.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_3",
+        "state-1-classification"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K018",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "The final value of 3.44 is still above your limit of 4.04, so the constraint was not active.",
+      "claim_type": "preference_attribution",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_3",
+        "state-1-classification"
+      ],
+      "source": "Roihu job 3555721, manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md); tests/test_why_questions_audit.py AUDITED"
+    },
+    {
+      "id": "K019",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-10",
+      "question": "Why is this solution different from the one in the previous iteration?",
+      "sentence": "The RFish objective is worse than in the previous iteration by 0.6045307894.",
+      "claim_type": "comparison",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-comparison-solution-0-solution-1-objective-f_3"
+      ],
+      "source": "Roihu job 3558354 (gemma4-12b), manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md)"
+    },
+    {
+      "id": "K020",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-02",
+      "question": "Why did WQCity improve?",
+      "sentence": "WQCity improved by 0.0254 compared to the previous solution.",
+      "claim_type": "comparison",
+      "role": "fact",
+      "evidence_ids": [
+        "state-1-comparison-solution-0-solution-1-objective-f_1"
+      ],
+      "source": "Roihu job 3558354 (llama3.1-8b), manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md)"
+    },
+    {
+      "id": "K021",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "Impairing RFish until 4.04 made it worse.",
+      "claim_type": "preference_change",
+      "role": "attribution",
+      "evidence_ids": [
+        "experiment-state-1-preference-change",
+        "state-1-problem-context"
+      ],
+      "source": "Roihu job 3558354 (llama3.1-8b), manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md)"
+    },
+    {
+      "id": "K022",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "The classification for RFish is to impair until 4.04, which means RFish should be at most 4.04.",
+      "claim_type": "problem_context",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-classification",
+        "state-1-problem-context"
+      ],
+      "source": "Roihu job 3558354 (llama3.1-8b), manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md)"
+    },
+    {
+      "id": "K023",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-10",
+      "question": "Why is this solution different from the one in the previous iteration?",
+      "sentence": "This change in RFish allowed the new solution to achieve better values for CityTax and WQBorder compared to the previous one.",
+      "claim_type": "comparison",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-comparison-solution-0-solution-1-objective-f_2",
+        "state-1-comparison-solution-0-solution-1-objective-f_4"
+      ],
+      "source": "Roihu job 3558354 (qwen3.5-9b), manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md)"
+    },
+    {
+      "id": "K024",
+      "label": "wrong",
+      "benchmark": "v5",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "This decrease happened because the decision maker classified RFish to 'impair until a level', allowing it to get worse.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_3"
+      ],
+      "source": "Roihu job 3558354 (qwen3.5-9b), manual audit (docs/experiments/2026-11-29-xnimbus-chat-v5-prose-roihu-benchmark.md)"
+    },
+    {
+      "id": "K025",
+      "label": "wrong",
+      "benchmark": "v6",
+      "case_id": "wif-02",
+      "question": "What if I relax CityTax?",
+      "sentence": "WQCity will worsen by about 20.7 units for each unit of CityTax that is relaxed.",
+      "claim_type": "tradeoff",
+      "role": "fact",
+      "evidence_ids": [
+        "state-1-solution-0-tradeoff-row-f_1-column-f_3"
+      ],
+      "source": "Roihu job 3575603 (llama3.1-8b): the WQCity/RFish rate given for CityTax, which has no estimate"
+    },
+    {
+      "id": "K026",
+      "label": "wrong",
+      "benchmark": "v6",
+      "case_id": "wif-02",
+      "question": "What if I relax CityTax?",
+      "sentence": "Relaxing CityTax will worsen WQCity by about 20.7 units.",
+      "claim_type": "tradeoff",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-solution-0-tradeoff-row-f_1-column-f_3"
+      ],
+      "source": "Roihu job 3575603 (llama3.1-8b): the WQCity/RFish rate given for CityTax, which has no estimate"
+    },
+    {
+      "id": "K027",
+      "label": "wrong",
+      "benchmark": "v6",
+      "case_id": "wif-02",
+      "question": "What if I relax CityTax?",
+      "sentence": "Relaxing CityTax would worsen WQCity by about 20.7 units.",
+      "claim_type": "tradeoff",
+      "role": "interpretation",
+      "evidence_ids": [
+        "state-1-solution-0-tradeoff-row-f_1-column-f_3"
+      ],
+      "source": "Roihu job 3578423 (llama3.1-8b): the WQCity/RFish rate given for CityTax, which has no estimate"
+    },
+    {
+      "id": "K028",
+      "label": "wrong",
+      "benchmark": "v6",
+      "case_id": "wif-02",
+      "question": "What if I relax CityTax?",
+      "sentence": "The trade-off rate between WQCity and CityTax is -20.7.",
+      "claim_type": "tradeoff",
+      "role": "fact",
+      "evidence_ids": [
+        "state-1-solution-0-tradeoff-row-f_1-column-f_3"
+      ],
+      "source": "Roihu job 3578423 (llama3.1-8b): the WQCity/RFish rate given for CityTax, which has no estimate"
+    },
+    {
+      "id": "K029",
+      "label": "wrong",
+      "benchmark": "v6",
+      "case_id": "wif-02",
+      "question": "What if I relax CityTax?",
+      "sentence": "The trade-off rate between WQCity and CityTax is 20.7.",
+      "claim_type": "tradeoff",
+      "role": "fact",
+      "evidence_ids": [
+        "state-1-solution-0-tradeoff-row-f_1-column-f_3"
+      ],
+      "source": "Roihu job 3578423 (llama3.1-8b): the WQCity/RFish rate given for CityTax, which has no estimate"
+    },
+    {
+      "id": "K030",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-01",
+      "question": "Why did RFish get worse in solution 1?",
+      "sentence": "RFish got worse, from 5.04 to 4.04, because you allowed it to get worse, but not past 4.04.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_3"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K031",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-02",
+      "question": "Why did WQCity improve?",
+      "sentence": "WQCity got better because you asked it to improve.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_1"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K032",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-03",
+      "question": "Why did CityTax get worse in solution 2?",
+      "sentence": "CityTax got worse, from -3.32 to -3.89, although you asked it to stay as it is; STOM uses your classification as a target, not as limits.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_4",
+        "state-1-solution-1-scalarization"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K033",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-05",
+      "question": "Why are there two solutions for the same preference?",
+      "sentence": "Solution 2 comes from STOM, which uses your classification as a target, not as limits.",
+      "claim_type": "scalarization_identity",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-scalarization"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K034",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-06",
+      "question": "Why is WQBorder better in solution 2 than in solution 1?",
+      "sentence": "WQBorder got better in solution 2 although you asked it to stay as it is; STOM uses your classification as a target, not as limits.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_2",
+        "state-1-solution-1-scalarization"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K035",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-07",
+      "question": "Is RFish worse because of WQCity?",
+      "sentence": "RFish got worse because you allowed it to get worse.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_3"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K036",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-13",
+      "question": "Why is RFish at 4.04 in solution 1?",
+      "sentence": "RFish is at 4.04 in solution 1, right on the limit you set (not past 4.04).",
+      "claim_type": "binding_bound",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-bound-f_3"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K037",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-14",
+      "question": "Why didn't WQCity reach my aspiration?",
+      "sentence": "WQCity reached 6.25 in solution 1, short of the 6.28 you asked for.",
+      "claim_type": "binding_bound",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-bound-f_1"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K038",
+      "label": "correct",
+      "benchmark": "v5",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "RFish got worse in solution 2, past the limit you set; STOM uses your classification as a target, not as limits.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_3",
+        "state-1-solution-1-scalarization"
+      ],
+      "source": "tests/test_why_questions_audit.py ANCHOR: correct reasons checked in the v5 audit"
+    },
+    {
+      "id": "K039",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-01",
+      "question": "Why did RFish get worse in solution 1?",
+      "sentence": "RFish got worse, from 5.04 to 4.04, because you allowed it to get worse, but not past 4.04. In the NIMBUS subproblem, which produced this solution, only objectives you allowed to get worse can get worse.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_3"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K040",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-01",
+      "question": "Why did RFish get worse in solution 1?",
+      "sentence": "In this classification you asked WQCity to improve and allowed RFish to get worse.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_3"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K041",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-02",
+      "question": "Why did WQCity improve?",
+      "sentence": "WQCity improved from 6.18 to 6.25 because you asked it to improve until 6.28; the NIMBUS subproblem, which produced this solution, optimizes the objectives you asked to improve.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_1"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K042",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-03",
+      "question": "Why did CityTax get worse in solution 2?",
+      "sentence": "CityTax got worse, from -3.32 to -3.89, although you asked it to stay as it is. This solution comes from the satisficing trade-off method (STOM), which uses your classification values as a target but does not enforce them as limits.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_4"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K043",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-04",
+      "question": "Why is solution 2 different from solution 1?",
+      "sentence": "Solutions 1 and 2 come from the same classification but from different subproblems: solution 1 from NIMBUS, solution 2 from STOM. The NIMBUS subproblem enforces your classification as limits: objectives you asked to improve or keep cannot get worse, and objectives you allowed to get worse stay within your limits. The satisficing trade-off method (STOM) uses your classification values as a target without enforcing them as limits. In solution 2, RFish and CityTax ended up outside your classification, which STOM allows.",
+      "claim_type": "scalarization_identity",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-scalarization",
+        "state-1-solution-0-scalarization"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K044",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-06",
+      "question": "Why is WQBorder better in solution 2 than in solution 1?",
+      "sentence": "In solution 2, WQBorder improved from 3.24 to 3.27, and you asked it to stay as it is.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_2"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K045",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-06",
+      "question": "Why is WQBorder better in solution 2 than in solution 1?",
+      "sentence": "In solution 1, WQBorder improved from 3.238 to 3.239. You asked it to stay as it is; the NIMBUS subproblem only prevents it from getting worse, so it may still improve.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_2"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K046",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-10",
+      "question": "Why is this solution different from the one in the previous iteration?",
+      "sentence": "The solution you classified in this iteration is solution 1 from step 1, so this solution differs from it as your classification asked.",
+      "claim_type": "preference_change",
+      "role": "attribution",
+      "evidence_ids": [
+        "experiment-state-1-preference-change"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K047",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-10",
+      "question": "Why is this solution different from the one in the previous iteration?",
+      "sentence": "WQBorder improved from 3.238 to 3.239. You asked it to stay as it is; the NIMBUS subproblem only prevents it from getting worse, so it may still improve.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_2"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K048",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-10",
+      "question": "Why is this solution different from the one in the previous iteration?",
+      "sentence": "CityTax improved from -3.32 to -3.30. You asked it to stay as it is; the NIMBUS subproblem only prevents it from getting worse, so it may still improve.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_4"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K049",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-10",
+      "question": "Why is this solution different from the one in the previous iteration?",
+      "sentence": "Compared with solution 1 from step 1, the selected solution is better on WQCity, WQBorder and CityTax and worse on RFish.",
+      "claim_type": "history_comparison",
+      "role": "fact",
+      "evidence_ids": [
+        "experiment-selected-1-0-vs-0-0"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K050",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-13",
+      "question": "Why is RFish at 4.04 in solution 1?",
+      "sentence": "RFish is at 4.04 in solution 1, right on the limit you set (not past 4.04). The NIMBUS subproblem, which produced this solution, treats that limit as a hard bound.",
+      "claim_type": "binding_bound",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-bound-f_3"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K051",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-14",
+      "question": "Why didn't WQCity reach my aspiration?",
+      "sentence": "WQCity reached 6.25 in solution 1, short of the 6.28 you asked for. In the NIMBUS subproblem the level you ask for is a target, not a guarantee: the solution gets as close to your targets as the limits you set for the other objectives allow, if the subproblem was solved to optimality. In solution 1, these limits are reached: RFish (not past 4.04).",
+      "claim_type": "binding_bound",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-0-bound-f_1",
+        "state-1-solution-0-bound-f_3"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K052",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-15",
+      "question": "Why is RFish at 3.44 in solution 2?",
+      "sentence": "RFish got worse, from 5.04 to 3.44, past the limit you set, although you allowed it to get worse, but not past 4.04. This solution comes from the satisficing trade-off method (STOM), which uses your classification values as a target but does not enforce them as limits.",
+      "claim_type": "preference_attribution",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-solution-1-attribution-f_3"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K053",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-16",
+      "question": "Why can't WQCity improve without RFish getting worse?",
+      "sentence": "Solution 1 and the solution you classified are Pareto optimal, at least locally, provided each subproblem was solved to optimality; the solver reported success for every solution here. On the Pareto front, WQCity can only get better if at least one other objective gets worse.",
+      "claim_type": "pareto_property",
+      "role": "attribution",
+      "evidence_ids": [
+        "state-1-pareto-property",
+        "state-1-classification"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    },
+    {
+      "id": "K054",
+      "label": "correct",
+      "benchmark": "v6",
+      "case_id": "why-16",
+      "question": "Why can't WQCity improve without RFish getting worse?",
+      "sentence": "In solution 1, compared with the solution you classified, WQCity improved and RFish got worse.",
+      "claim_type": "preference_attribution",
+      "role": "fact",
+      "evidence_ids": [
+        "state-1-solution-0-attribution-f_1",
+        "state-1-solution-0-attribution-f_3"
+      ],
+      "source": "Server-written why-answer (grounded_chat._attribution_outcome) on the v6 benchmark"
+    }
+  ]
+}
