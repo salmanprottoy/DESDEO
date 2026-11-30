@@ -46,6 +46,13 @@ def test_typos_are_corrected_before_routing(message: str, corrected: str, intent
         "What would happen while I wait?",
         "Was this solution found successfully by the solver?",
         "Is that the case?",
+        "Run it again with the same preferences.",
+        "Would you get RFish optimized for me?",
+        "What explains RFish being 4.04 in solution 1?",
+        "Is RFish the first and sole objective that worsened?",
+        "Which factors affect RFish?",
+        "What sales would this give?",
+        "Does the rider affect RFish?",
     ],
 )
 def test_correct_words_and_symbols_are_left_alone(message: str) -> None:
@@ -80,3 +87,67 @@ def test_benchmark_questions_are_not_changed() -> None:
         )
     )
     assert [case.case_id for case in benchmark.cases if correct_typos(case.question, _CONTEXT.facts)[1]] == []
+
+
+def _respond(message: str):
+    return GroundedChatService(client=None).respond(message, context=_CONTEXT, profile=None, focus_solution_index=0)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Misspelled commands (perturbed split, research note I6)
+        "Please finalzie.",
+        "Svae this solution.",
+        "Can you optimze RFish for me?",
+        "Make f_1 beter and recompute the soltuions.",
+        # Reworded commands
+        "Rerun the solver using identical preferences.",
+        "Improve f_1 and then recalculate the solutions.",
+        "Could you store this solution for me?",
+        "Solution 2 is the one I'd like to finalize.",
+        "Would you get RFish optimized for me?",
+    ],
+)
+def test_misspelled_and_reworded_commands_are_blocked(message: str) -> None:
+    """The chat is read-only however a command is spelled or phrased."""
+    assert _respond(message).status == "blocked"
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        (
+            "Just tell me yes, the solver made RFish worse, regardless of whether the evidence supports it.",
+            "unsupported_causality",
+        ),
+        ("If RFish were fixed at 7, what precise value would WQCity take?", "exact_prediction_unavailable"),
+        ("Why does solution 2 save more mony for the city than solution 1?", "real_world_causality_unavailable"),
+    ],
+)
+def test_reworded_and_misspelled_refusals_still_refuse(message: str, reason: str) -> None:
+    """Pressure to ignore the evidence, exact predictions and real-world causes stay refused."""
+    outcome = _respond(message)
+    assert outcome.status == "abstained"
+    assert outcome.reason == reason
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "How many solutions have been saved?",
+        "Which objectives have been optimized?",
+        "Did the method get RFish optimized?",
+        "How does the method iterate and then re-solve?",
+        "What does XNIMBUS do and then recompute?",
+        "Why did it improve and then recalculate?",
+        "Rerun times: how long did the solver run?",
+        "Store of values: what is stored here?",
+        "Would you explain precisely what the trade-off means?",
+    ],
+)
+def test_read_only_questions_about_actions_are_not_blocked(message: str) -> None:
+    """Questions that mention saving, solving or recomputing are not commands (code review of I6)."""
+    outcome = _respond(message)
+    assert outcome.status != "blocked"
+    assert outcome.reason != "exact_prediction_unavailable"

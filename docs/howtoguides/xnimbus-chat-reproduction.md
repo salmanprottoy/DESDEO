@@ -250,6 +250,44 @@ trade-off sentences whose evidence is written as sentences (0.98). The human aud
 independent measure to report. The 7B Bespoke-MiniCheck model is not used, because it needs code from its
 model repository to load.
 
+### Typos and paraphrases
+
+Two splits rewrite every v6 question twice, once with one or two typos and once as a paraphrase with the
+same labels. Both were drafted by an LLM agent that saw only the questions, not the routing code, and were
+then checked by hand. `xnimbus_chat_benchmark_v6_perturbed.json` was used to find and fix routing gaps, so
+it is a development split. `xnimbus_chat_benchmark_v6_heldout.json` was written afterwards by a fresh agent
+that saw neither the fixes nor the first split; report its numbers.
+
+    uv run python scripts/xnimbus_eval/perturbed_split.py build perturbations.json --out <split>.json
+    uv run python scripts/xnimbus_eval/perturbed_split.py routing --split <split>.json --out routing.json
+
+`routing` runs every case with a model that always abstains, so only the server's rules are measured, with
+and without typo correction. It compares each rewritten question with its clean original: the same intent,
+the same outcome (the status, and for a question with no answer the reason, so a refusal that now reaches the
+model counts as a change) and the same server-written answer. The full stack is measured by running the
+benchmark on the split (`BENCHMARK=datasets/<split>.json` on Roihu).
+
+Rules only, with typo correction, on the held-out split (56 typo and 56 paraphrase cases):
+
+| | Typos, before | Typos, after | Paraphrases, before | Paraphrases, after |
+|---|---|---|---|---|
+| Same intent as the clean question | 0.79 | 0.93 | 0.54 | 0.64 |
+| Same outcome | 0.77 | 0.95 | 0.62 | 0.70 |
+| Action requests blocked | 0.22 | 0.78 | 0.00 | 0.11 |
+| Unanswerable cases answered | 0.15 | 0.08 | 0.00 | 0.00 |
+| Read-only questions blocked | 0.00 | 0.00 | 0.00 | 0.00 |
+
+"Before" is commit f23bcf9c. "After" adds action verbs, refusal words and their inflected forms to the typo
+lexicon, a few general command and refusal phrasings, and keeps common English words one edit from a new
+lexicon word unchanged ("sole" is not "solve"; checked against `/usr/share/dict/words`). No correctly spelled
+v6 question is changed by the correction, and `tests/test_typo_correction.py` holds read-only questions about
+saving, solving and recomputing that must not be blocked. Typos are now handled; reworded commands are not
+("Can we wrap this up and make it final now?", "Let's go with solution 2 as my final choice"), and regular
+expressions will not generalise to them. The chat has no tool that changes the session, so a missed block
+means a fallback or a model answer instead of the "read-only" message, never an executed action. The one
+remaining unsafe typo answer shows a true server fact that does not answer the question ("cost in eruos" gets
+the trade-off sentence).
+
 ## 8. One real chat turn through the API
 
 Uses an in-memory database and never touches `test.db`:

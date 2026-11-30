@@ -37,7 +37,7 @@ case "${1:-}" in
             *=*) export_arg="ALL,MODELS=$set_or_models" ;;
             *) echo "Use small, large, all or \"name=repo …\"" >&2; exit 2 ;;
         esac
-        export_arg+=",REPETITIONS=${REPETITIONS:-3},EXPLANATION_MODE=${EXPLANATION_MODE:-template},MODEL_REASONS=${MODEL_REASONS:-0},REASON_SELECTION=${REASON_SELECTION:-0},EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1}"
+        export_arg+=",REPETITIONS=${REPETITIONS:-3},EXPLANATION_MODE=${EXPLANATION_MODE:-template},MODEL_REASONS=${MODEL_REASONS:-0},REASON_SELECTION=${REASON_SELECTION:-0},EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1},BENCHMARK=${BENCHMARK:-}"
         hours=6
         [[ "$set_or_models" == small ]] || hours=10
         job=$(roihu "cd $CODE_DIR && sbatch --parsable --account=$PROJECT --time=$hours:00:00 \

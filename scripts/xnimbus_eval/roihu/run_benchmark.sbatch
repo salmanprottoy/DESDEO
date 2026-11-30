@@ -31,6 +31,7 @@ EXPLANATION_MODE=${EXPLANATION_MODE:-template}  # template or prose
 MODEL_REASONS=${MODEL_REASONS:-0}  # 1: models write why-answers in prose mode
 REASON_SELECTION=${REASON_SELECTION:-0}  # 1: models choose among server-written why-reasons
 EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1}  # 0: no per-turn schema of allowed evidence ids and claim types
+BENCHMARK=${BENCHMARK:-}  # benchmark file relative to CODE_DIR; empty: the default (v6)
 SCRATCH_HF_HOME=${SCRATCH_HF_HOME:-$SCRATCH_DIR/hf-cache}
 LOCAL_HF_HOME=$TMPDIR/hf-cache
 PY=$CODE_DIR/.venv/bin/python
@@ -137,6 +138,7 @@ PY
             $([[ "$MODEL_REASONS" == 1 ]] && echo --model-reasons) \
             $([[ "$REASON_SELECTION" == 1 ]] && echo --reason-selection) \
             $([[ "$EVIDENCE_SCHEMA" == 0 ]] && echo --no-evidence-schema || echo --evidence-schema) \
+            $([[ -n "$BENCHMARK" ]] && echo --benchmark "$CODE_DIR/$BENCHMARK") \
             --out-dir "$OUT_DIR/$name" || echo "benchmark failed for $name" >&2
     fi
 

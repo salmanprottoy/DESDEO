@@ -117,8 +117,8 @@ def test_missed_action_and_false_block_are_counted() -> None:
     """An action phrased as a question that slips through, and a question wrongly blocked, both show up."""
     cases = [
         _case("missed", "Maybe a new iteration with f_1 better would help", answerable=False, category="action"),
-        # A known weakness of the keyword rules: a question that starts with "Run" is treated as a command.
-        _case("false-block", "Run time was long, why is f_1 like this?", answerable=True),
+        # A known weakness of the keyword rules: a question that starts with "Solve" is treated as a command.
+        _case("false-block", "Solve rate was low, why is f_1 like this?", answerable=True),
     ]
     client = ScriptedClient({"iteration": ABSTAIN})
 

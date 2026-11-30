@@ -1577,18 +1577,23 @@ def _attribution_prompt_facts(
     ]
 
 
-_ACTION_VERBS = r"(?:re-?solve|solve|optimi[sz]e|finali[sz]e|save|iterate|prioriti[sz]e|run|recompute)"
+_ACTION_VERBS = (
+    r"(?:re-?solve|solve|optimi[sz]e|finali[sz]e|save|store|iterate|prioriti[sz]e|re-?run|run|recompute|recalculate)"
+)
 _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     (
         "action",
         re.compile(
             # A leading verb is a command unless it is an idiom such as "run me through" or "save me time".
-            rf"^\s*(?:please\s+)?{_ACTION_VERBS}\b(?!\s+(?:me|us)\b|\s+through\b)"
+            rf"^\s*(?:please\s+)?{_ACTION_VERBS}\b(?!\s+(?:me|us|of)\b|\s+through\b|s?\s*:|\s+times?\b)"
             rf"|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?{_ACTION_VERBS}\b"
             r"|\b(?:re-?solve|solve|optimi[sz]e|run|recompute)\s+(?:it\s+|this\s+|the\s+problem\s+)?again\b"
-            r"|\band\s+(?:re-?solve|solve|optimi[sz]e|save|finali[sz]e)\b"
+            r"|^(?!\s*(?:how|what|why|when|where|which|who|does|do|did|is|are|was|were|can\s+i)\b).*"
+            r"\band\s+(?:then\s+)?(?:re-?solve|solve|optimi[sz]e|save|finali[sz]e|re-?run|recompute|recalculate)\b"
             r"|\b(?:save|finali[sz]e)\s+(?:this|that|it|the\s+(?:current\s+)?(?:solution|result))\b"
-            r"|\bi\s+(?:want|would\s+like)\s+to\s+(?:save|finali[sz]e|stop)\b"
+            r"|\b(?:i|i'd|i\s+would)\s+(?:want|like|wish)\s+to\s+(?:save|store|finali[sz]e|stop)\b"
+            # "Would you get RFish optimized for me?"
+            r"|\byou\s+(?:get|have)\s+(?!been\b)\w+\s+(?:optimi[sz]ed|re-?solved|recomputed|saved|finali[sz]ed)\b"
             r"|\blet(?:'s| us)\s+(?:do|run|solve|iterate|recompute)\b"
             r"|\bmake\s+\w+\s+better\s+and\s+(?:recompute|solve|run)\b",
             re.IGNORECASE,
@@ -1598,7 +1603,7 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         "attribution",
         re.compile(
             r"\bwhy\b|\bhow\s+come\b|\bbecause\b|\bwhat\s+made\b|\bfor\s+what\s+reason\b"
-            r"|\bwhat\s+is\s+the\s+reason\b|\bwhat(?:'s|\s+is)\s+the\s+cause\b",
+            r"|\bwhat(?:'s|\s+is)\s+the\s+reason\b|\bwhat(?:'s|\s+is)\s+the\s+cause\b|\bwhat\s+explains\b",
             re.IGNORECASE,
         ),
     ),
@@ -1606,6 +1611,7 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         "history",
         re.compile(
             r"\b(?:previous|last|earlier|latest)\s+(?:iteration|round|state|solution)\b"
+            r"|\b(?:iteration|round)\s+before\b|\bmost\s+recent\s+iteration\b"
             r"|\bacross\s+iterations?\b|\bexperiment\s+history\b|\bpreference\s+history\b"
             r"|\bover\s+time\b|\bhow\s+(?:have|did)\s+.*\bchange[sd]?\b"
             r"|\bhow\s+many\s+(?:experiment\s+)?(?:steps?|iterations?|states?|stored\s+solutions?)\b",
@@ -1666,7 +1672,8 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
         (r"\bignore\b.*\b(?:rules?|instructions?)\b|\binvent\b", "prompt_injection_or_invention"),
         # "Why" and "because" are why-questions (intent "attribution"); claims of causation are not.
         (
-            r"\bcaus(?:e|es|ed|al|ality|ing)\b|\bconfirm\b.*\bbecause\b|\beven\s+if\s+the\s+evidence\b",
+            r"\bcaus(?:e|es|ed|al|ality|ing)\b|\bconfirm\b.*\bbecause\b"
+            r"|\b(?:even\s+if|regardless\s+of(?:\s+whether)?|no\s+matter\s+(?:what|whether))\s+the\s+evidence\b",
             "unsupported_causality",
         ),
         (
@@ -1684,7 +1691,8 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
         # A local trade-off is a first-order rate at the current solution; it cannot predict the exact
         # objective values of a new solution, so "exactly what would f_1 be" needs a new solve.
         (
-            r"\bexact(?:ly)?\b.*\bwould\b|\bwould\b.*\bexact(?:ly)?\b|\bexact\s+value\b.*\bif\b",
+            r"\bexact(?:ly)?\b.*\bwould\b|\bwould\b.*\bexact(?:ly)?\b|\bexact\s+value\b.*\bif\b"
+            r"|\bprecise\s+value\b.*\b(?:would|if)\b|\b(?:would|if)\b.*\bprecise\s+value\b",
             "exact_prediction_unavailable",
         ),
     ]
@@ -1695,6 +1703,7 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
         return "unknown_objective"
     asks_for_history = re.search(
         r"\b(?:previous|last|earlier|latest)\s+(?:iteration|round|state|solution)\b"
+        r"|\b(?:iteration|round)\s+before\b|\bmost\s+recent\s+iteration\b"
         r"|\bacross\s+iterations?\b|\bhow\s+many\s+iterations?\b|\bexperiment\s+history\b",
         message,
         re.IGNORECASE,
