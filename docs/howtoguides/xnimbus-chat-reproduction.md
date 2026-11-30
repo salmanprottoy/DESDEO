@@ -229,7 +229,16 @@ transformers only, no DESDEO), and `report` summarises. On Roihu the job does al
     sbatch --account=$PROJECT --export=ALL,RUNS="3578423" scripts/xnimbus_eval/roihu/check_claims.sbatch
 
 Treat it as a metric only: its flag rate on the known wrong and known correct sentences says how much a
-low flag rate on a run is worth. The 7B Bespoke-MiniCheck model is not used, because it needs code from its
+low flag rate on a run is worth.
+
+Measured on Roihu (job 3579965, results in `scripts/xnimbus_eval/results/roihu/3579965/`), it is **not
+usable** here: it flagged 83% of the known wrong claims but 96% of the known correct ones, and ranks a
+correct claim above a wrong one only 36% of the time (chance is 50%). The scorer reproduces MiniCheck's own
+example (0.98 and 0.007), so the cause is the domain: reason facts reach it as field listings, it does not
+know what "keep" or "improve until" allow, and it accepts a number with the wrong reference ("compared to
+the previous solution"). It does catch the CityTax trade-off errors (support about 0.05) and agrees with
+trade-off sentences whose evidence is written as sentences (0.98). The human audit is therefore the
+independent measure to report. The 7B Bespoke-MiniCheck model is not used, because it needs code from its
 model repository to load.
 
 ## 8. One real chat turn through the API
