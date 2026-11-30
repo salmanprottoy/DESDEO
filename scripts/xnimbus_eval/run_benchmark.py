@@ -205,8 +205,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--evidence-schema",
-        action="store_true",
-        help="constrain decoding to the prompt's evidence ids and kinds (sets XNIMBUS_CHAT_EVIDENCE_SCHEMA=1)",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="constrain decoding to the prompt's evidence ids and kinds (on by default, as in the live chat; "
+        "--no-evidence-schema sets XNIMBUS_CHAT_EVIDENCE_SCHEMA=0)",
     )
     parser.add_argument("--dry-run", action="store_true", help="use an always-abstaining fake model")
     parser.add_argument("--min-interval", type=float, default=0.0, help="minimum seconds between provider calls")
@@ -215,8 +217,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.model_reasons:
         os.environ[MODEL_REASONS_ENV] = "1"
-    if args.evidence_schema:
-        os.environ[EVIDENCE_SCHEMA_ENV] = "1"
+    if args.evidence_schema is not None:
+        os.environ[EVIDENCE_SCHEMA_ENV] = "1" if args.evidence_schema else "0"
 
     benchmark = BenchmarkFile.model_validate_json(args.benchmark.read_text(encoding="utf-8"))
     cases = benchmark.to_cases()

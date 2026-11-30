@@ -36,8 +36,12 @@ EVIDENCE_SCHEMA_ENV = "XNIMBUS_CHAT_EVIDENCE_SCHEMA"
 
 
 def configured_evidence_schema() -> bool:
-    """Whether models get a per-turn schema of allowed evidence ids and claim types; off unless set to 1."""
-    return os.environ.get(EVIDENCE_SCHEMA_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+    """Whether models get a per-turn schema of allowed evidence ids and claim types; on unless set to 0.
+
+    On by default since the v6 Roihu runs (jobs 3565907 and 3566301): with it, Gemma and Qwen made almost no
+    structural claim errors and about half as many verifier rejections, with no unsafe answer.
+    """
+    return os.environ.get(EVIDENCE_SCHEMA_ENV, "").strip().lower() not in {"0", "false", "no", "off"}
 
 
 FACT_GLOSSARY: dict[str, str] = {

@@ -9,6 +9,7 @@ import pytest
 from desdeo.api.answer_schema import answer_schema
 from desdeo.api.evaluation import BenchmarkFile
 from desdeo.api.grounded_chat import GroundedAnswer, GroundedChatService, ModelGeneration, ModelProfile
+from desdeo.api.grounded_prose import EVIDENCE_SCHEMA_ENV, configured_evidence_schema
 from desdeo.api.openai_compatible import OpenAICompatibleClient
 
 _CONTEXT = BenchmarkFile.model_validate_json(
@@ -128,7 +129,7 @@ def _profile() -> ModelProfile:
 
 @pytest.mark.parametrize(("enabled", "expected"), [(True, True), (False, False)])
 def test_service_sends_the_schema_only_when_enabled(enabled: bool, expected: bool) -> None:
-    """The setting is off by default; when on, the prompt's evidence defines the schema."""
+    """When on, the prompt's evidence defines the schema; when off, the client gets none."""
     client = _SchemaClient()
     GroundedChatService(client=client, evidence_schema=enabled).respond(
         "What is WQCity in solution 1?", context=_CONTEXT, profile=_profile(), focus_solution_index=0
@@ -138,6 +139,20 @@ def test_service_sends_the_schema_only_when_enabled(enabled: bool, expected: boo
     if expected:
         ids = json.dumps(client.schemas[0])
         assert _VALUE.evidence_id in ids
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, True), ("1", True), ("", True), ("0", False), ("false", False), ("off", False)]
+)
+def test_evidence_schema_is_on_unless_the_server_turns_it_off(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, expected: bool
+) -> None:
+    """On by default since the v6 Roihu runs; XNIMBUS_CHAT_EVIDENCE_SCHEMA=0 restores the static schema."""
+    if value is None:
+        monkeypatch.delenv(EVIDENCE_SCHEMA_ENV, raising=False)
+    else:
+        monkeypatch.setenv(EVIDENCE_SCHEMA_ENV, value)
+    assert configured_evidence_schema() is expected
 
 
 def test_openai_compatible_client_puts_the_turn_schema_in_the_request(monkeypatch: pytest.MonkeyPatch) -> None:
