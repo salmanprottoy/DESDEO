@@ -175,7 +175,10 @@ front of `benchmark.sh run`.
 way for why-questions (`desdeo/api/reason_selection.py`): the server writes every reason it can give for the
 iteration, the model returns only the ids of the ones that answer the question (at most three, in order),
 and the server shows its own sentences. A choice that does not cover the objective the question names is
-replaced by the server's own why-answer; refusals never reach the model. It is off by default.
+replaced by the server's own why-answer; refusals never reach the model. It is off by default and stays off:
+on the v6 prose run on Roihu (job 3580839 against the server-only run 3578423), every answer stayed
+correct, but the models' choices covered less of each question's expected evidence than the server's rules
+(Gemma 0.83, Llama 0.74, Qwen 0.89, server 1.00) and usually added reasons the question did not ask for.
 
 The benchmark and the live chat send OpenAI-compatible servers such as vLLM a per-turn JSON schema
 (`desdeo/api/answer_schema.py`). With it, a fact claim can only name an evidence kind that is in the prompt and cite
