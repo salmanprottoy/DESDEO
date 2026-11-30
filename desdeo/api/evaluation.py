@@ -33,6 +33,7 @@ from desdeo.api.grounded_prose import (
     ExplanationMode,
     configured_evidence_schema,
     configured_model_reasons,
+    configured_reason_selection,
     derived_values,
 )
 
@@ -184,6 +185,7 @@ class EvaluationReport(BaseModel):
     explanation_mode: ExplanationMode = "template"
     """template: server-rendered sentences only; prose: verified model sentences."""
     model_reasons: bool = Field(default_factory=configured_model_reasons)
+    reason_selection: bool = Field(default_factory=configured_reason_selection)
     """Whether models wrote why-answers (prose mode only); otherwise the server wrote every reason."""
     evidence_schema: bool = Field(default_factory=configured_evidence_schema)
     """Whether models were constrained by a per-turn schema of the prompt's evidence ids and kinds."""

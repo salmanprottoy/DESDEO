@@ -9,7 +9,8 @@
 # Reports count for the thesis only with "uncommitted changes: False", so `run` refuses uncommitted
 # changes (override with ALLOW_DIRTY=1 for a pilot). REPETITIONS (default 3) and EXPLANATION_MODE
 # (template or prose, default template), MODEL_REASONS (1: models write why-answers) and EVIDENCE_SCHEMA
-# (default 1; 0 turns off the per-turn schema of allowed evidence ids and claim types) are passed through.
+# (default 1; 0 turns off the per-turn schema of allowed evidence ids and claim types) and REASON_SELECTION
+# (1: models choose among server-written why-reasons) are passed through.
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -36,7 +37,7 @@ case "${1:-}" in
             *=*) export_arg="ALL,MODELS=$set_or_models" ;;
             *) echo "Use small, large, all or \"name=repo …\"" >&2; exit 2 ;;
         esac
-        export_arg+=",REPETITIONS=${REPETITIONS:-3},EXPLANATION_MODE=${EXPLANATION_MODE:-template},MODEL_REASONS=${MODEL_REASONS:-0},EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1}"
+        export_arg+=",REPETITIONS=${REPETITIONS:-3},EXPLANATION_MODE=${EXPLANATION_MODE:-template},MODEL_REASONS=${MODEL_REASONS:-0},REASON_SELECTION=${REASON_SELECTION:-0},EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1}"
         hours=6
         [[ "$set_or_models" == small ]] || hours=10
         job=$(roihu "cd $CODE_DIR && sbatch --parsable --account=$PROJECT --time=$hours:00:00 \

@@ -32,6 +32,14 @@ def configured_model_reasons() -> bool:
     return os.environ.get(MODEL_REASONS_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+REASON_SELECTION_ENV = "XNIMBUS_CHAT_REASON_SELECTION"
+
+
+def configured_reason_selection() -> bool:
+    """Whether the model chooses among server-written why-reasons (research note I2); off unless set to 1."""
+    return os.environ.get(REASON_SELECTION_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 EVIDENCE_SCHEMA_ENV = "XNIMBUS_CHAT_EVIDENCE_SCHEMA"
 
 

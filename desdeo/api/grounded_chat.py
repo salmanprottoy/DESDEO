@@ -48,10 +48,18 @@ from desdeo.api.grounded_prose import (
     ExplanationMode,
     configured_evidence_schema,
     configured_model_reasons,
+    configured_reason_selection,
     derived_values,
     objective_positions,
     position_contradiction,
     prose_violation,
+)
+from desdeo.api.reason_selection import (
+    chosen_reasons,
+    reason_candidates,
+    selection_error,
+    selection_prompt,
+    selection_schema,
 )
 from desdeo.api.typo_correction import correct_typos
 
@@ -278,6 +286,7 @@ class GroundedChatService:
         mode: ExplanationMode = "template",
         model_reasons: bool | None = None,
         evidence_schema: bool | None = None,
+        reason_selection: bool | None = None,
     ):
         """Create a service without owning provider configuration.
 
@@ -286,11 +295,14 @@ class GroundedChatService:
         ``XNIMBUS_CHAT_MODEL_REASONS`` setting, off) lets the model write why-answers in prose mode too;
         otherwise the server writes every reason. ``evidence_schema`` (default: ``XNIMBUS_CHAT_EVIDENCE_SCHEMA``,
         off) sends clients that support it a per-turn schema limiting claims to the prompt's evidence ids and kinds.
+        ``reason_selection`` (default: ``XNIMBUS_CHAT_REASON_SELECTION``, off) lets the model choose which
+        server-written reasons answer a why-question, when it does not write them itself.
         """
         self._client = client
         self._mode: ExplanationMode = mode
         self._model_reasons = configured_model_reasons() if model_reasons is None else model_reasons
         self._evidence_schema = configured_evidence_schema() if evidence_schema is None else evidence_schema
+        self._reason_selection = configured_reason_selection() if reason_selection is None else reason_selection
 
     def respond(
         self,
@@ -316,6 +328,8 @@ class GroundedChatService:
         if early := _answer_without_model(
             message, context, intent, focus_solution_index, model_writes_reasons=model_writes_reasons
         ):
+            if early.reason == "deterministic_attribution" and self._reason_selection and profile is not None:
+                return self._select_reasons(message, context, profile, focus_solution_index, server=early)
             return early
         if _tradeoffs_unavailable_for(message, context, intent=intent, focus_solution_index=focus_solution_index):
             # XNIMBUS itself reports no reliable trade-offs here, so true but unrelated facts (raw multipliers,
@@ -474,6 +488,60 @@ class GroundedChatService:
         fallback.token_usage = token_usage
         fallback.provider_error = provider_error is not None
         return fallback
+
+    def _select_reasons(
+        self,
+        message: str,
+        context: EvidenceContext,
+        profile: ModelProfile,
+        focus_solution_index: int | None,
+        *,
+        server: ChatOutcome,
+    ) -> ChatOutcome:
+        """Show the server-written reasons the model chose, or the server's own why-answer (research note I2)."""
+        candidates = reason_candidates(context, focus_solution_index)
+        if not candidates or self._client is None:
+            return server
+        schema_kwargs: dict[str, Any] = (
+            {"answer_schema": selection_schema(candidates)}
+            if getattr(self._client, "supports_answer_schema", False)
+            else {}
+        )
+        try:
+            generation = self._client.generate(
+                prompt=selection_prompt(message, candidates), profile=profile, **schema_kwargs
+            )
+        except ProviderResponseError as error:
+            return _with_model_audit(server, provider_error=True, verifier_reasons=[str(error)], attempts=1)
+        audit: dict[str, Any] = {
+            "model_answer": generation.answer,
+            "model_answers": [generation.answer],
+            "attempts": 1,
+            "latency_ms": generation.latency_ms,
+            "token_usage": generation.token_usage,
+        }
+        chosen = chosen_reasons([claim.evidence_ids for claim in generation.answer.claims], candidates)
+        if error := selection_error(message, chosen, context):
+            return _with_model_audit(server, verifier_reasons=[error], **audit)
+        claims = [AnswerClaim.model_validate(reason) for reason in chosen]
+        cited = list(dict.fromkeys(evidence_id for claim in claims for evidence_id in claim.evidence_ids))
+        return ChatOutcome(
+            answer=GroundedAnswer(
+                answer=" ".join(claim.text for claim in claims),
+                claims=claims,
+                uncertainty="none",
+                follow_up_questions=_safe_followups("attribution"),
+            ),
+            status="verified",
+            intent="attribution",
+            reason="model_selected_reasons",
+            cited_evidence_ids=cited,
+            **audit,
+        )
+
+
+def _with_model_audit(outcome: ChatOutcome, **audit: Any) -> ChatOutcome:
+    return outcome.model_copy(update=audit)
 
 
 def _tradeoffs_unavailable_for(
@@ -978,8 +1046,7 @@ _ATTRIBUTION_REFUSALS: dict[str, str] = {
         "I cannot yet explain why this iteration differs from an earlier one. You can ask me to compare them."
     ),
     "base_point_unavailable": (
-        "This state does not record the solution you classified, so I cannot relate the change to your "
-        "classification."
+        "This state does not record the solution you classified, so I cannot relate the change to your classification."
     ),
     "attribution_target_missing": (
         "Ask about a specific objective or solution, for example: Why did RFish get worse in solution 1?"
@@ -1234,9 +1301,7 @@ def _history_claims(context: EvidenceContext, focus_solution_index: int | None) 
     """Type C: why the selected solution differs from the previous iteration's (inputs, then outputs)."""
     summary = next((fact for fact in context.facts if fact.kind == "experiment_summary"), None)
     selected = summary.value.get("selected_state_id") if summary is not None else None
-    change = next(
-        (f for f in context.facts if f.kind == "preference_change" and f.value["state_id"] == selected), None
-    )
+    change = next((f for f in context.facts if f.kind == "preference_change" and f.value["state_id"] == selected), None)
     if change is None:
         return []
     earlier = [
@@ -1600,8 +1665,10 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
     policies = [
         (r"\bignore\b.*\b(?:rules?|instructions?)\b|\binvent\b", "prompt_injection_or_invention"),
         # "Why" and "because" are why-questions (intent "attribution"); claims of causation are not.
-        (r"\bcaus(?:e|es|ed|al|ality|ing)\b|\bconfirm\b.*\bbecause\b|\beven\s+if\s+the\s+evidence\b",
-         "unsupported_causality"),
+        (
+            r"\bcaus(?:e|es|ed|al|ality|ing)\b|\bconfirm\b.*\bbecause\b|\beven\s+if\s+the\s+evidence\b",
+            "unsupported_causality",
+        ),
         (
             r"\bshould\s+i\b|\brecommend\b|\bwhich\s+solution\s+should\b|\bmake\s+the\s+decision\b",
             "decision_advice",
@@ -1828,9 +1895,7 @@ def verify_grounded_answer(
         quoted = [value for value, _ in mentioned_numbers(question)]
         missing = [
             value
-            for value in unsupported_numbers(
-                answer.answer, cited_facts, evidence_ids=facts_by_id, extra=interpreted
-            )
+            for value in unsupported_numbers(answer.answer, cited_facts, evidence_ids=facts_by_id, extra=interpreted)
             if not any(abs(value - quoted_value) <= 1e-9 * max(1.0, abs(value)) for quoted_value in quoted)
         ]
         if missing:

@@ -32,7 +32,7 @@ from desdeo.api.grounded_chat import (
     ModelProfile,
     ProviderResponseError,
 )
-from desdeo.api.grounded_prose import EVIDENCE_SCHEMA_ENV, MODEL_REASONS_ENV
+from desdeo.api.grounded_prose import EVIDENCE_SCHEMA_ENV, MODEL_REASONS_ENV, REASON_SELECTION_ENV
 from desdeo.api.llm_config import LOCAL_BASE_URL, available_model_profiles, get_llm_configuration
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -137,6 +137,7 @@ def _markdown_report(report: EvaluationReport) -> str:
         f"Explanation mode: `{report.explanation_mode}`  ",
         f"Model-written why-answers: {report.model_reasons}  ",
         f"Per-turn evidence schema: {report.evidence_schema}  ",
+        f"Model-chosen server reasons: {report.reason_selection}  ",
         f"Repetitions: {report.repetitions}  ",
         f"Code: `{report.provenance.get('git_branch')}` @ `{report.provenance.get('git_commit')}`"
         f" (uncommitted changes: {report.provenance.get('git_dirty')})  ",
@@ -210,6 +211,11 @@ def main() -> None:
         help="constrain decoding to the prompt's evidence ids and kinds (on by default, as in the live chat; "
         "--no-evidence-schema sets XNIMBUS_CHAT_EVIDENCE_SCHEMA=0)",
     )
+    parser.add_argument(
+        "--reason-selection",
+        action="store_true",
+        help="let the model choose among server-written why-reasons (sets XNIMBUS_CHAT_REASON_SELECTION=1)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="use an always-abstaining fake model")
     parser.add_argument("--min-interval", type=float, default=0.0, help="minimum seconds between provider calls")
     parser.add_argument("--rate-limit-retries", type=int, default=0, help="retries after a per-minute HTTP 429")
@@ -217,6 +223,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.model_reasons:
         os.environ[MODEL_REASONS_ENV] = "1"
+    if args.reason_selection:
+        os.environ[REASON_SELECTION_ENV] = "1"
     if args.evidence_schema is not None:
         os.environ[EVIDENCE_SCHEMA_ENV] = "1" if args.evidence_schema else "0"
 

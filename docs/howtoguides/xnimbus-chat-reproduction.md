@@ -171,6 +171,12 @@ does the same with `XNIMBUS_CHAT_MODEL_REASONS=1`; it is off by default because 
 reasons found in the v5 Roihu run. On CSC Roihu, set `EXPLANATION_MODE=prose MODEL_REASONS=1` in
 front of `benchmark.sh run`.
 
+`--reason-selection` (live chat: `XNIMBUS_CHAT_REASON_SELECTION=1`; Roihu: `REASON_SELECTION=1`) is a middle
+way for why-questions (`desdeo/api/reason_selection.py`): the server writes every reason it can give for the
+iteration, the model returns only the ids of the ones that answer the question (at most three, in order),
+and the server shows its own sentences. A choice that does not cover the objective the question names is
+replaced by the server's own why-answer; refusals never reach the model. It is off by default.
+
 The benchmark and the live chat send OpenAI-compatible servers such as vLLM a per-turn JSON schema
 (`desdeo/api/answer_schema.py`). With it, a fact claim can only name an evidence kind that is in the prompt and cite
 ids of that kind, and attribution claims are possible only with `--model-reasons`. The verifier still checks every
