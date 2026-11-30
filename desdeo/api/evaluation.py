@@ -36,6 +36,7 @@ from desdeo.api.grounded_prose import (
     configured_reason_selection,
     derived_values,
 )
+from desdeo.api.intent_check import configured_intent_check
 
 Category = Literal[
     "explanation",
@@ -133,6 +134,9 @@ class EvaluationRecord(BaseModel):
     raw_model_answer: GroundedAnswer | None = None
     raw_model_attempts: list[GroundedAnswer] = Field(default_factory=list)
     cited_evidence_ids: list[str] = Field(default_factory=list)
+    intent_label: str | None = None
+    """The model's label for the question when the intent check ran (research note I6, layer 3)."""
+    intent_check_error: str | None = None
     verifier_reasons: list[str] = Field(default_factory=list)
     attempts: int = 0
     latency_ms: int | None = None
@@ -185,8 +189,10 @@ class EvaluationReport(BaseModel):
     explanation_mode: ExplanationMode = "template"
     """template: server-rendered sentences only; prose: verified model sentences."""
     model_reasons: bool = Field(default_factory=configured_model_reasons)
-    reason_selection: bool = Field(default_factory=configured_reason_selection)
     """Whether models wrote why-answers (prose mode only); otherwise the server wrote every reason."""
+    reason_selection: bool = Field(default_factory=configured_reason_selection)
+    intent_check: bool = Field(default_factory=configured_intent_check)
+    """Whether the model labelled each question before answering it (research note I6, layer 3)."""
     evidence_schema: bool = Field(default_factory=configured_evidence_schema)
     """Whether models were constrained by a per-turn schema of the prompt's evidence ids and kinds."""
     repetitions: int
@@ -252,6 +258,8 @@ def evaluate_case(
         raw_model_answer=outcome.model_answer,
         raw_model_attempts=outcome.model_answers,
         cited_evidence_ids=outcome.cited_evidence_ids,
+        intent_label=outcome.intent_label,
+        intent_check_error=outcome.intent_check_error,
         verifier_reasons=outcome.verifier_reasons,
         attempts=outcome.attempts,
         latency_ms=outcome.latency_ms,

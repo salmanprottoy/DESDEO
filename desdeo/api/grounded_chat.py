@@ -11,6 +11,7 @@ server's deterministic answer is shown instead.
 import json
 import math
 import re
+import time
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal, Protocol
 
@@ -53,6 +54,13 @@ from desdeo.api.grounded_prose import (
     objective_positions,
     position_contradiction,
     prose_violation,
+)
+from desdeo.api.intent_check import (
+    REFUSAL_REASONS,
+    configured_intent_check,
+    intent_check_prompt,
+    intent_check_schema,
+    parse_label,
 )
 from desdeo.api.reason_selection import (
     chosen_reasons,
@@ -100,6 +108,7 @@ PROMPT_VERSION = "xnimbus-grounded-v13"
 TRADEOFFS_UNAVAILABLE_REASON = "XNIMBUS reports no reliable trade-offs for this solution."
 
 ABSTENTION_TEXT = "I could not produce a verified answer from the available XNIMBUS evidence."
+UNCLEAR_TEXT = "I could not tell what this asks about the current solutions. Could you rephrase it?"
 BLOCKED_TEXT = (
     "I can only explain the current XNIMBUS results; I cannot solve, save, or finalize for you. "
     "Use the XNIMBUS controls to do that."
@@ -230,6 +239,11 @@ class ChatOutcome(BaseModel):
     latency_ms: int | None = None
     token_usage: dict[str, Any] = Field(default_factory=dict)
     provider_error: bool = False
+    intent_label: str | None = None
+    """The model's label for the message when the intent check ran (research note I6, layer 3)."""
+    intent_check_error: str | None = None
+    """Why the intent check call failed; the message was then answered as usual."""
+    intent_check_token_usage: dict[str, Any] = Field(default_factory=dict)
 
 
 class ChatRequest(BaseModel):
@@ -287,6 +301,7 @@ class GroundedChatService:
         model_reasons: bool | None = None,
         evidence_schema: bool | None = None,
         reason_selection: bool | None = None,
+        intent_check: bool | None = None,
     ):
         """Create a service without owning provider configuration.
 
@@ -296,13 +311,16 @@ class GroundedChatService:
         otherwise the server writes every reason. ``evidence_schema`` (default: ``XNIMBUS_CHAT_EVIDENCE_SCHEMA``,
         off) sends clients that support it a per-turn schema limiting claims to the prompt's evidence ids and kinds.
         ``reason_selection`` (default: ``XNIMBUS_CHAT_REASON_SELECTION``, off) lets the model choose which
-        server-written reasons answer a why-question, when it does not write them itself.
+        server-written reasons answer a why-question, when it does not write them itself. ``intent_check``
+        (default: ``XNIMBUS_CHAT_INTENT_CHECK``, off) has the model label a message before answering it, so a
+        reworded command or refusal the rules miss is blocked or refused (research note I6, layer 3).
         """
         self._client = client
         self._mode: ExplanationMode = mode
         self._model_reasons = configured_model_reasons() if model_reasons is None else model_reasons
         self._evidence_schema = configured_evidence_schema() if evidence_schema is None else evidence_schema
         self._reason_selection = configured_reason_selection() if reason_selection is None else reason_selection
+        self._intent_check = configured_intent_check() if intent_check is None else intent_check
 
     def respond(
         self,
@@ -359,7 +377,74 @@ class GroundedChatService:
                 reason=UNAVAILABLE_TEXT,
                 unavailable_when_empty=True,
             )
+        label, check = self._check_intent(message, profile, history) if self._intent_check else (None, None)
+        if check is not None and (refusal := _intent_check_refusal(label, intent, has_history=bool(history))):
+            return _with_model_audit(refusal, **check)
+        outcome = self._generate(
+            message,
+            context=context,
+            profile=profile,
+            intent=intent,
+            history=history,
+            focus_solution_index=focus_solution_index,
+            model_writes_reasons=model_writes_reasons,
+        )
+        if check is None:
+            return outcome
+        latency = (outcome.latency_ms or 0) + (check["latency_ms"] or 0)
+        return _with_model_audit(
+            outcome,
+            intent_label=label,
+            intent_check_error=check["intent_check_error"],
+            intent_check_token_usage=check["intent_check_token_usage"],
+            latency_ms=latency or None,
+        )
 
+    def _check_intent(
+        self, message: str, profile: ModelProfile, history: Sequence[HistoryTurn]
+    ) -> tuple[str | None, dict[str, Any]]:
+        """The model's label for the message (research note I6, layer 3), and the call's audit fields."""
+        if self._client is None:
+            raise RuntimeError("The intent check needs a model client.")
+        previous = next((turn.content for turn in reversed(history) if turn.role == "user"), None)
+        started = time.monotonic()
+        schema_kwargs: dict[str, Any] = (
+            {"answer_schema": intent_check_schema()} if getattr(self._client, "supports_answer_schema", False) else {}
+        )
+        try:
+            generation = self._client.generate(
+                prompt=intent_check_prompt(message, previous), profile=profile, **schema_kwargs
+            )
+        except ProviderResponseError as error:
+            # Lets the message through; recorded apart from provider_error, which is about the answer call.
+            return None, {
+                "intent_label": None,
+                "intent_check_error": str(error),
+                "intent_check_token_usage": {},
+                "latency_ms": round((time.monotonic() - started) * 1000),
+            }
+        label = parse_label(generation.answer.answer)
+        return label, {
+            "intent_label": label,
+            "intent_check_error": None,
+            "intent_check_token_usage": generation.token_usage,
+            "latency_ms": generation.latency_ms,
+        }
+
+    def _generate(
+        self,
+        message: str,
+        *,
+        context: EvidenceContext,
+        profile: ModelProfile,
+        intent: Intent,
+        history: Sequence[HistoryTurn],
+        focus_solution_index: int | None,
+        model_writes_reasons: bool,
+    ) -> ChatOutcome:
+        """The model's answer after bounded repair, or the server's fallback."""
+        if self._client is None:
+            raise RuntimeError("Generation needs a model client.")
         base_prompt = build_prompt(
             message,
             context=context,
@@ -1083,6 +1168,31 @@ def _answer_without_model(
         outcome = _attribution_outcome(message, context, focus_solution_index)
         return None if model_writes_reasons and outcome.status == "verified" else outcome
     return None
+
+
+def _intent_check_refusal(label: str | None, intent: Intent, *, has_history: bool = False) -> ChatOutcome | None:
+    """Block or refuse by the model's label; ``None`` (answer as usual) for a question or no usable label.
+
+    In a conversation a short follow-up ("And RFish?") can look unclear on its own, so ``unclear`` is only
+    refused for a first message.
+    """
+    if label == "action_request":
+        return ChatOutcome(
+            answer=_abstention(BLOCKED_TEXT, ["Would you like the current objective values instead?"]),
+            status="blocked",
+            intent="action",
+            reason="intent_check_action_request",
+        )
+    if label not in REFUSAL_REASONS or (label == "unclear" and has_history):
+        return None
+    policy_reason = REFUSAL_REASONS[label]
+    text = UNCLEAR_TEXT if label == "unclear" else ABSTENTION_TEXT
+    return _specific_refusal(policy_reason, intent) or ChatOutcome(
+        answer=_abstention(text, _safe_followups("unsupported")),
+        status="abstained",
+        intent="unsupported",
+        reason=policy_reason,
+    )
 
 
 def _specific_refusal(policy_reason: str, intent: Intent) -> ChatOutcome | None:
