@@ -394,6 +394,19 @@ preference ("my classification") asks for values and goes to the other routes. H
 much can I relax CityTax and still keep RFish at 4.04?") is refused as needing a new solve, like How to be
 that. No v6 or I6 split question routes differently.
 
+With the models (Roihu job 3595665, commit 0ae6057a, prose mode with the schema, 3 repetitions, intent check
+off), all three small models gave the same outcome for every supplement question in every repetition:
+
+- **How (global), 6 questions:** the server's definition, verified.
+- **How to still be this, 2 questions:** refused as needing a new solve.
+- **Input ("What objectives does the problem have?"):** verified. Each model listed the four objectives as
+  maximized; Llama also gave their ideal and nadir values.
+- **Performance ("How reliable are the trade-off estimates for this solution?"):** a correct answer (reliable
+  for WQCity and RFish, not for WQBorder and CityTax), but marked partial, with the "only part of this
+  question" note. This is the known over-hedging of complete answers.
+
+No displayed claim was unsupported, and the expected evidence was always cited.
+
 Limits: the two How to still be this questions are the phrasings the refusal was written for, so they do not
 test it independently. Mapping `why-05` to How (global), and `cal-01` and `cal-03` (local trade-off rates)
 to What if, are judgement calls. The mapping was made by Claude and still needs checking by the author.
