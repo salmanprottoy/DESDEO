@@ -4,12 +4,14 @@ import pytest
 
 from desdeo.api.evidence import EvidenceContext, EvidenceFact
 from desdeo.api.grounded_chat import (
+    PARTIAL_NOTE,
     AnswerClaim,
     GroundedAnswer,
     GroundedChatService,
     ModelGeneration,
     ModelProfile,
     build_prompt,
+    fact_objectives,
     verify_grounded_answer,
 )
 from desdeo.api.grounded_prose import derived_values, prose_violation
@@ -126,8 +128,49 @@ def test_prose_mode_drops_a_failing_sentence_and_marks_the_answer_partial() -> N
     outcome = _respond(_Client(_answer(GOOD_INTERPRETATION, advice)))
 
     assert outcome.status == "partial"
-    assert outcome.answer.answer == GOOD_INTERPRETATION["text"]
+    assert outcome.answer.answer == f"{GOOD_INTERPRETATION['text']} {PARTIAL_NOTE}"
     assert any("recommend" in reason or "causal" in reason for reason in outcome.verifier_reasons)
+
+
+def test_a_complete_answer_has_no_partial_note() -> None:
+    """The first-person note marks only answers that lost sentences or that the model called partial."""
+    assert PARTIAL_NOTE not in _respond(_Client(_answer(GOOD_INTERPRETATION))).answer.answer
+
+
+def test_guidance_left_alone_is_not_an_answer() -> None:
+    """When only a guidance sentence survives, the server's own answer is shown instead (v6 hist-04)."""
+    invented = _claim("Each unit of RFish costs WQBorder about 12.5 units.", [RATE])
+    client = _Client(_answer(invented, GOOD_GUIDANCE))
+
+    outcome = _respond(client)
+
+    assert len(client.prompts) == 2
+    assert outcome.status == "fallback"
+    assert "guidance alone does not answer" in outcome.verifier_reasons[0]
+    assert GOOD_GUIDANCE["text"] not in outcome.answer.answer
+
+
+def test_an_answer_must_be_about_the_objective_asked() -> None:
+    """A question naming WQBorder is not answered by a sentence about RFish alone (v6 Llama wif-02)."""
+    about_rfish = _claim("RFish is currently 7.02.", [F3], claim_type="objective_value", role="fact")
+    about_wqborder = _claim("WQBorder is currently 2.96.", [F2], claim_type="objective_value", role="fact")
+    question = "What is the value of WQBorder?"
+
+    wrong = verify_grounded_answer(_answer(about_rfish), _context(), question=question, mode="prose")
+    right = verify_grounded_answer(_answer(about_wqborder), _context(), question=question, mode="prose")
+
+    assert not wrong.accepted
+    assert wrong.reason == "No kept statement is about the objective the question asks about."
+    assert right.accepted
+
+
+def test_fact_objectives() -> None:
+    """Iteration-wide facts cover every objective; others cover the objectives named in their value."""
+    facts = {fact.evidence_id: fact for fact in _context().facts}
+
+    assert fact_objectives(facts[PROBLEM], facts.values()) == {"f_2", "f_3"}
+    assert fact_objectives(facts[RATE], facts.values()) == {"f_2", "f_3"}
+    assert fact_objectives(facts[F2], facts.values()) == {"f_2"}
 
 
 def test_prose_mode_falls_back_to_the_server_explanation_when_nothing_passes() -> None:

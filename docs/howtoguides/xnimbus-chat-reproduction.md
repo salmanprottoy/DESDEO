@@ -237,6 +237,10 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
 - Misspelled domain words and objective names are corrected before routing ("trafeoff" becomes "tradeoff",
   "Rfsh" becomes "RFish"; `desdeo/api/typo_correction.py`). A word is changed only if it is one or two edits
   from a single term and starts with the same letter; text that already triggers a refusal is routed as typed.
+- In prose mode a partial answer must still answer: at least one kept sentence must be a checked statement
+  about the evidence (guidance such as "use the sliders" alone is not), and when the question names an
+  objective a kept statement must cite a fact about it. Otherwise the server's own answer is shown. A partial
+  answer ends with "I can answer only part of this question from the evidence I could check."
 - Questions asking for the exact value of a new solution ("if I set RFish to 7, what exactly would
   WQCity be?") are declined: a local trade-off cannot give it.
 - Questions about an objective the problem does not have ("what is f_5?") are declined

@@ -1900,13 +1900,65 @@ def _intent_error(
     question: str,
 ) -> str | None:
     """Whether the kept claims still answer the kind of question that was asked."""
+    if mode == "prose":
+        # Guidance ("use the sliders") answers nothing (v6 hist-04: a guidance sentence typed as history
+        # evidence passed), so the intent's requirement must be met by a checked statement about the evidence.
+        claims = [claim for claim in claims if claim.role != "guidance"]
+        if not claims:
+            return "A prose answer must keep at least one statement about the evidence; guidance alone does not answer."
     if intent in _INTENT_CLAIM_TYPES:
         required, message = _INTENT_CLAIM_TYPES[intent]
         if not any(claim.claim_type in required for claim in claims):
             return message
     if intent == "attribution" and mode == "prose":
         return _why_answer_error(claims, facts_by_id, question)
+    if mode == "prose" and (asked := asked_objective(question, facts_by_id.values())) is not None:
+        cited = [[facts_by_id[evidence_id] for evidence_id in claim.evidence_ids] for claim in claims]
+        if not any(asked in fact_objectives(fact, facts_by_id.values()) for facts in cited for fact in facts):
+            return "No kept statement is about the objective the question asks about."
     return None
+
+
+# Facts about the whole iteration or method: they answer a question about any objective.
+_ALL_OBJECTIVE_KINDS = frozenset(
+    {
+        "problem_context",
+        "solver_status",
+        "explanation_availability",
+        "pareto_property",
+        "scalarization_identity",
+        "experiment_summary",
+        "iteration",
+    }
+)
+
+
+def fact_objectives(fact: EvidenceFact, all_facts: Iterable[EvidenceFact]) -> set[str]:
+    """Objective symbols a fact is about: every symbol for iteration-wide facts, else those named in its value."""
+    symbols = {
+        objective["symbol"]
+        for context in all_facts
+        if context.kind == "problem_context"
+        for objective in context.value.get("objectives", [])
+        if isinstance(objective, dict) and isinstance(objective.get("symbol"), str)
+    }
+    if fact.kind in _ALL_OBJECTIVE_KINDS:
+        return symbols
+    found: set[str] = set()
+
+    def collect(value: Any) -> None:
+        if isinstance(value, str) and value in symbols:
+            found.add(value)
+        elif isinstance(value, dict):
+            found.update(key for key in value if key in symbols)
+            for item in value.values():
+                collect(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+
+    collect(fact.value)
+    return found
 
 
 def _why_answer_error(claims: list[AnswerClaim], facts_by_id: dict[str, EvidenceFact], question: str) -> str | None:
@@ -1931,10 +1983,20 @@ def _keep_claims(answer: GroundedAnswer, kept: list[int]) -> GroundedAnswer:
     return answer.model_copy(update={"claims": claims, "uncertainty": uncertainty})
 
 
+PARTIAL_NOTE = "I can answer only part of this question from the evidence I could check."
+
+
 def render_prose_answer(answer: GroundedAnswer, *, intent: Intent) -> GroundedAnswer:
-    """Show the model's verified sentences verbatim, in order, without its unverified summary."""
+    """Show the model's verified sentences verbatim, in order, without its unverified summary.
+
+    A partial answer ends with a first-person note, so it does not read as complete (Kim et al. 2024 found
+    first-person uncertainty lowered over-reliance).
+    """
+    sentences = [claim.text.strip() for claim in answer.claims]
+    if answer.uncertainty == "partial":
+        sentences.append(PARTIAL_NOTE)
     return GroundedAnswer(
-        answer=" ".join(claim.text.strip() for claim in answer.claims),
+        answer=" ".join(sentences),
         claims=answer.claims,
         uncertainty=answer.uncertainty,
         follow_up_questions=_safe_followups(intent),
