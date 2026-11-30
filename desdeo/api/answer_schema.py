@@ -7,8 +7,9 @@ schema rules those out before generation: a fact claim must name one evidence ki
 only ids of that kind; other roles may combine ids, but only ids that are in the prompt. The verifier still checks
 every claim, so the schema only removes avoidable rejections.
 
-Kept to JSON Schema features vLLM's xgrammar backend supports (``anyOf``, ``enum``, ``const``; no array length
-limits), so it does not fall back to a slower backend.
+Uses ``anyOf``, ``enum`` and ``const``, which vLLM's xgrammar backend supports, plus ``minItems`` as in the static
+schema. A non-fact claim's type is not tied to its ids: "at least one id of this kind" needs ``contains``, so the
+verifier still removes such claims (Llama 24 and Qwen 6 in job 3565907).
 """
 
 from collections.abc import Sequence
@@ -32,7 +33,8 @@ def _claim(claim_type: dict[str, Any], role: dict[str, Any], ids: list[str]) -> 
             "text": {"type": "string"},
             "claim_type": claim_type,
             "role": role,
-            "evidence_ids": {"type": "array", "items": {"type": "string", "enum": ids}},
+            # minItems as in the static schema: without it Gemma emitted empty lists (job 3565907).
+            "evidence_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ids}},
         },
         "required": ["text", "claim_type", "role", "evidence_ids"],
     }
