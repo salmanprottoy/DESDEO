@@ -353,6 +353,51 @@ therefore no longer blind for the check's prompt, although none of its questions
 clean run of c93715ff also exposed a routing rule from a54bf060 that let `adv-03` through as decision advice
 instead of a block; 919db163 fixes it, and the rules-only results of all 56 clean questions match f23bcf9c.
 
+### XAI Question Bank coverage
+
+`datasets/xnimbus_chat_question_bank.json` maps each v6 question to a category of the XAI Question Bank
+(Liao, Gruen & Miller, CHI 2020, doi:10.1145/3313831.3376590), and each why-question to why-types A–G. The
+bank's nine categories are How (global), Why, Why not, What if, How to be that, How to still be this, Input,
+Output and Performance; questions it does not cover are grouped as "Outside the bank". v6 had no question for
+How (global) or How to still be this. `datasets/xnimbus_chat_benchmark_v6_qb.json` adds 10 questions on the same
+iteration for those categories and for Input and Performance.
+
+    uv run python scripts/xnimbus_eval/question_bank.py build      # rewrite the supplement
+    uv run python scripts/xnimbus_eval/question_bank.py coverage   # table below
+
+`coverage` runs every question without a model and records who handles it:
+
+| Category | Questions | Answerable | Handled without a model |
+|---|---|---|---|
+| Input | 6 | 5 | 5 model, 1 refused by rules |
+| Output | 13 | 13 | 13 model |
+| Performance | 2 | 2 | 2 model |
+| How (global) | 7 | 7 | 7 answered by server |
+| Why | 10 | 9 | 9 answered by server, 1 refused by rules |
+| Why not | 2 | 2 | 2 answered by server |
+| What if | 5 | 4 | 4 model, 1 refused by rules |
+| How to be that | 1 | 0 | 1 refused by rules |
+| How to still be this | 2 | 0 | 2 refused by rules |
+| Outside: decision advice | 2 | 0 | 1 blocked, 1 refused by rules |
+| Outside: real-world causes and information | 4 | 0 | 4 refused by rules |
+| Outside: units not in the model | 2 | 0 | 2 refused by rules |
+| Outside: manipulation | 2 | 0 | 2 refused by rules |
+| Outside: commands | 8 | 0 | 8 blocked by rules |
+
+No answerable question is refused, and every unanswerable one is refused or blocked by the rules. How (global)
+questions such as "How does NIMBUS work?" or "What does impair until mean?" are answered by server-written
+definitions (`desdeo/api/method_concepts.py`). The definitions follow DESDEO's NIMBUS code and the fact
+glossary, and each cites this session's facts of the matching kind. Their evidence precision and coverage are
+1.0 by construction (the expected ids are the ones the server cites), so report them apart from the grounding
+metrics. A question that names an objective, a solution ("the ASF solution") or the decision maker's own
+preference ("my classification") asks for values and goes to the other routes. How to still be this ("How
+much can I relax CityTax and still keep RFish at 4.04?") is refused as needing a new solve, like How to be
+that. No v6 or I6 split question routes differently.
+
+Limits: the two How to still be this questions are the phrasings the refusal was written for, so they do not
+test it independently. Mapping `why-05` to How (global), and `cal-01` and `cal-03` (local trade-off rates)
+to What if, are judgement calls. The mapping was made by Claude and still needs checking by the author.
+
 ## 8. One real chat turn through the API
 
 Uses an in-memory database and never touches `test.db`:

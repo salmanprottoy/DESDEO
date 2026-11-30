@@ -62,6 +62,7 @@ from desdeo.api.intent_check import (
     intent_check_schema,
     parse_label,
 )
+from desdeo.api.method_concepts import concept_answer
 from desdeo.api.reason_selection import (
     chosen_reasons,
     reason_candidates,
@@ -1164,10 +1165,35 @@ def _answer_without_model(
             intent="unsupported",
             reason=policy_reason,
         )
+    if intent != "attribution" and (concept := _concept_outcome(message, context)):
+        return concept
     if intent == "attribution":
         outcome = _attribution_outcome(message, context, focus_solution_index)
         return None if model_writes_reasons and outcome.status == "verified" else outcome
     return None
+
+
+def _concept_outcome(message: str, context: EvidenceContext) -> ChatOutcome | None:
+    """A server-written definition for a question about the method or one of its terms (research note I7)."""
+    found = concept_answer(message, context, names_an_objective=bool(_mentioned_objectives(message, context)))
+    if found is None:
+        return None
+    concept, facts = found
+    claim = AnswerClaim(
+        text=concept.text,
+        claim_type=facts[0].kind,
+        role="interpretation",
+        evidence_ids=[fact.evidence_id for fact in facts if fact.kind == facts[0].kind],
+    )
+    return ChatOutcome(
+        answer=GroundedAnswer(
+            answer=concept.text, claims=[claim], uncertainty="none", follow_up_questions=_safe_followups("explanation")
+        ),
+        status="verified",
+        intent="explanation",
+        reason=f"method_concept:{concept.name}",
+        cited_evidence_ids=claim.evidence_ids,
+    )
 
 
 def _intent_check_refusal(label: str | None, intent: Intent, *, has_history: bool = False) -> ChatOutcome | None:
@@ -1797,7 +1823,10 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
         # What a different classification would give needs a new solve; the chat never predicts it.
         (
             r"\bif\s+i\s+had\b|\bwhat\s+would\s+(?:i|we)\s+(?:need|have)\s+to\b"
-            r"|\bwhat\s+(?:do|must|can)\s+i\s+(?:need\s+to\s+)?change\b|\bwould\b.*\bhave\s+been\b",
+            r"|\bwhat\s+(?:do|must|can)\s+i\s+(?:need\s+to\s+)?change\b|\bwould\b.*\bhave\s+been\b"
+            # "How to still be this" (XAI Question Bank): how far a preference can move and keep this solution.
+            r"|\b(?:can|could|may)\b.*\band\s+still\s+(?:keep|get|have|be|stay)\b"
+            r"|\bhow\s+(?:much|far)\s+(?:can|could|may)\b.*\b(?:before|without)\b.*\bchang",
             "counterfactual_requires_resolve",
         ),
         # A local trade-off is a first-order rate at the current solution; it cannot predict the exact

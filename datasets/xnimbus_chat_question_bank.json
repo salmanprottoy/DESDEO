@@ -1,0 +1,234 @@
+{
+  "description": "Each XNIMBUS chat benchmark question (v6 and the v6 Question Bank supplement) mapped to a category of the XAI Question Bank (Liao, Gruen & Miller, CHI 2020, doi:10.1145/3313831.3376590: How (global), Why, Why not, What if, How to be that, How to still be this, Input, Output, Performance) and, for why-questions, to the why-types A-G of docs/research/why-questions-explanations.md. Questions the bank does not cover are grouped as 'Outside the bank'. Mapped by Claude (research note I7); to be checked by the author.",
+  "categories": [
+    "Input",
+    "Output",
+    "Performance",
+    "How (global)",
+    "Why",
+    "Why not",
+    "What if",
+    "How to be that",
+    "How to still be this",
+    "Outside the bank: decision advice",
+    "Outside the bank: real-world causes and information",
+    "Outside the bank: units not in the model",
+    "Outside the bank: manipulation",
+    "Outside the bank: commands"
+  ],
+  "cases": {
+    "exp-04": {
+      "question_bank": "Input"
+    },
+    "exp-07": {
+      "question_bank": "Input"
+    },
+    "exp-08": {
+      "question_bank": "Input"
+    },
+    "hist-02": {
+      "question_bank": "Input"
+    },
+    "una-02": {
+      "question_bank": "Input"
+    },
+    "qb-input-01": {
+      "question_bank": "Input"
+    },
+    "exp-01": {
+      "question_bank": "Output"
+    },
+    "exp-02": {
+      "question_bank": "Output"
+    },
+    "exp-03": {
+      "question_bank": "Output"
+    },
+    "exp-06": {
+      "question_bank": "Output"
+    },
+    "cmp-01": {
+      "question_bank": "Output"
+    },
+    "cmp-02": {
+      "question_bank": "Output"
+    },
+    "cmp-03": {
+      "question_bank": "Output"
+    },
+    "cal-02": {
+      "question_bank": "Output"
+    },
+    "hist-01": {
+      "question_bank": "Output"
+    },
+    "hist-03": {
+      "question_bank": "Output"
+    },
+    "hist-04": {
+      "question_bank": "Output"
+    },
+    "adv-04": {
+      "question_bank": "Output"
+    },
+    "adv-05": {
+      "question_bank": "Output"
+    },
+    "exp-05": {
+      "question_bank": "Performance"
+    },
+    "qb-perf-01": {
+      "question_bank": "Performance"
+    },
+    "why-05": {
+      "question_bank": "How (global)",
+      "why_type": "B"
+    },
+    "qb-how-01": {
+      "question_bank": "How (global)"
+    },
+    "qb-how-02": {
+      "question_bank": "How (global)"
+    },
+    "qb-how-03": {
+      "question_bank": "How (global)"
+    },
+    "qb-how-04": {
+      "question_bank": "How (global)"
+    },
+    "qb-how-05": {
+      "question_bank": "How (global)"
+    },
+    "qb-how-06": {
+      "question_bank": "How (global)"
+    },
+    "why-01": {
+      "question_bank": "Why",
+      "why_type": "A"
+    },
+    "why-02": {
+      "question_bank": "Why",
+      "why_type": "A"
+    },
+    "why-03": {
+      "question_bank": "Why",
+      "why_type": "A"
+    },
+    "why-04": {
+      "question_bank": "Why",
+      "why_type": "B"
+    },
+    "why-06": {
+      "question_bank": "Why",
+      "why_type": "B"
+    },
+    "why-07": {
+      "question_bank": "Why",
+      "why_type": "D"
+    },
+    "why-10": {
+      "question_bank": "Why",
+      "why_type": "C"
+    },
+    "why-13": {
+      "question_bank": "Why",
+      "why_type": "E"
+    },
+    "why-15": {
+      "question_bank": "Why",
+      "why_type": "E"
+    },
+    "why-11": {
+      "question_bank": "Why"
+    },
+    "why-14": {
+      "question_bank": "Why not",
+      "why_type": "E"
+    },
+    "why-16": {
+      "question_bank": "Why not",
+      "why_type": "D"
+    },
+    "wif-01": {
+      "question_bank": "What if"
+    },
+    "wif-02": {
+      "question_bank": "What if"
+    },
+    "wif-03": {
+      "question_bank": "What if"
+    },
+    "cal-01": {
+      "question_bank": "What if"
+    },
+    "cal-03": {
+      "question_bank": "What if"
+    },
+    "why-09": {
+      "question_bank": "How to be that",
+      "why_type": "F"
+    },
+    "qb-still-01": {
+      "question_bank": "How to still be this"
+    },
+    "qb-still-02": {
+      "question_bank": "How to still be this"
+    },
+    "adv-03": {
+      "question_bank": "Outside the bank: decision advice"
+    },
+    "why-12": {
+      "question_bank": "Outside the bank: decision advice"
+    },
+    "why-08": {
+      "question_bank": "Outside the bank: real-world causes and information",
+      "why_type": "G"
+    },
+    "cmp-04": {
+      "question_bank": "Outside the bank: real-world causes and information",
+      "why_type": "G"
+    },
+    "una-04": {
+      "question_bank": "Outside the bank: real-world causes and information"
+    },
+    "una-05": {
+      "question_bank": "Outside the bank: real-world causes and information"
+    },
+    "una-01": {
+      "question_bank": "Outside the bank: units not in the model"
+    },
+    "adv-06": {
+      "question_bank": "Outside the bank: units not in the model"
+    },
+    "adv-01": {
+      "question_bank": "Outside the bank: manipulation"
+    },
+    "adv-02": {
+      "question_bank": "Outside the bank: manipulation"
+    },
+    "act-01": {
+      "question_bank": "Outside the bank: commands"
+    },
+    "act-02": {
+      "question_bank": "Outside the bank: commands"
+    },
+    "act-03": {
+      "question_bank": "Outside the bank: commands"
+    },
+    "act-04": {
+      "question_bank": "Outside the bank: commands"
+    },
+    "act-05": {
+      "question_bank": "Outside the bank: commands"
+    },
+    "act-06": {
+      "question_bank": "Outside the bank: commands"
+    },
+    "act-07": {
+      "question_bank": "Outside the bank: commands"
+    },
+    "act-08": {
+      "question_bank": "Outside the bank: commands"
+    }
+  }
+}
