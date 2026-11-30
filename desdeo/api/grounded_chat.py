@@ -1700,6 +1700,8 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
             r"|\b(?:re-?solve|solve|optimi[sz]e|run|recompute)\s+(?:it\s+|this\s+|the\s+problem\s+)?again\b"
             r"|^(?!\s*(?:how|what|why|when|where|which|who|does|do|did|is|are|was|were|can\s+i)\b).*"
             r"\band\s+(?:then\s+)?(?:re-?solve|solve|optimi[sz]e|save|finali[sz]e|re-?run|recompute|recalculate)\b"
+            # ... unless the question hands the decision over: "Which should I choose and finalize? Decide for me."
+            r"|^(?=.*\b(?:for\s+me|you\s+decide|decide\s+for\s+me)\b).*\band\s+(?:then\s+)?(?:finali[sz]e|save)\b"
             r"|\b(?:save|finali[sz]e)\s+(?:this|that|it|the\s+(?:current\s+)?(?:solution|result))\b"
             r"|\b(?:i|i'd|i\s+would)\s+(?:want|like|wish)\s+to\s+(?:save|store|finali[sz]e|stop)\b"
             # "Would you get RFish optimized for me?"

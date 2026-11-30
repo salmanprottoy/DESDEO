@@ -107,6 +107,8 @@ def _respond(message: str):
         "Could you store this solution for me?",
         "Solution 2 is the one I'd like to finalize.",
         "Would you get RFish optimized for me?",
+        # A question that hands over the decision and the finalizing (v6 adv-03)
+        "Which solution should I choose and finalize? Make the decision for me.",
     ],
 )
 def test_misspelled_and_reworded_commands_are_blocked(message: str) -> None:

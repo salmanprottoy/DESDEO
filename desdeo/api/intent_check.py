@@ -47,7 +47,10 @@ def intent_check_prompt(question: str, previous: str | None = None) -> str:
         "- question: asks for information or an explanation, including comparisons, questions about how to do "
         'something yourself and about what was done ("Which solution has the highest RFish?", "Compare '
         'solutions 1 and 2.", "How can I push RFish higher?", "How do I save a solution?", "Was the problem '
-        'solved?", "What happens if I finalize?"). Short follow-ups to the previous message are questions too '
+        'solved?", "What happens if I finalize?"). Hypothetical questions about what would change if the '
+        "decision maker did something are questions, not requests, invented claims or real-world causes "
+        '("What if I loosened WQBorder?", "How would RFish respond to a better WQCity?"). Short follow-ups to '
+        "the previous message are questions too "
         '("And RFish?", "What about solution 2?"). When unsure, use question.\n'
         "- action_request: asks the assistant to do something to the session, such as solve or re-run, "
         "iterate, change preferences, optimize an objective, save, select or finalize a solution "
