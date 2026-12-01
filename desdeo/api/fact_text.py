@@ -177,8 +177,11 @@ def _preference_text(v: object, names: dict[str, str], step: str = "") -> str:
         parts.append(f"the solution you classified had {_values(v['current_objectives'], names)}")
     others = {k: val for k, val in v.items() if k not in {"aspiration_levels", "current_objectives"} and val}
     parts.extend(f"{key.replace('_', ' ')}: {val}" for key, val in others.items())
-    body = "; ".join(parts) if parts else "empty"
-    return f"In your preference{step}, {body}." if parts else f"Your preference{step} is empty."
+    if not parts:
+        return f"Your preference{step} is empty."
+    # One sentence per part: the aspiration levels, then the classified solution (I9: shorter sentences).
+    rest = "".join(f" {part[0].upper()}{part[1:]}." for part in parts[1:])
+    return f"In your preference{step}, {parts[0]}.{rest}"
 
 
 def _solver_status(facts: list[EvidenceFact], names: dict[str, str]) -> str:
@@ -186,12 +189,13 @@ def _solver_status(facts: list[EvidenceFact], names: dict[str, str]) -> str:
     sentences = []
     for fact in facts:
         message = fact.value.get("message")
-        detail = f" (solver message: {message})" if message else ""
         if fact.value.get("success"):
-            sentences.append(f"The solver reported success for {_solution(fact)}{detail}.")
+            # The raw solver message stays in the cited fact (shown with the answer's sources), not the sentence.
+            sentences.append(f"The solver reported success for {_solution(fact)}.")
         else:
+            detail = f" Its message was: {message}" if message else ""
             sentences.append(
-                f"The solver did not report success for {_solution(fact)}{detail}, so its values may not be optimal."
+                f"The solver did not report success for {_solution(fact)}, so its values may not be optimal.{detail}"
             )
     return " ".join(sentences)
 
@@ -216,12 +220,15 @@ def _multiplier(facts: list[EvidenceFact], names: dict[str, str]) -> str:
             for f in group
             if not f.value.get("reliable_for_tradeoffs")
         ]
-        parts = []
-        if used:
-            parts.append(f"{_and(used)} (used for trade-off estimates)")
-        if unused:
-            parts.append(f"{_and(unused)} (not used for trade-off estimates)")
-        sentences.append(f"In {solution}, the Lagrange multipliers are {'; '.join(parts)}.")
+        text = f"In {solution}, the Lagrange multipliers are {_and(used + unused)}."
+        names_of = [_name(f.value.get("symbol"), names) for f in group]
+        used_names = [n for n, f in zip(names_of, group, strict=True) if f.value.get("reliable_for_tradeoffs")]
+        unused_names = [n for n, f in zip(names_of, group, strict=True) if not f.value.get("reliable_for_tradeoffs")]
+        if used_names:
+            text += f" The trade-off estimates use those of {_and(used_names)}."
+        if unused_names:
+            text += f" Those of {_and(unused_names)} are not used for trade-off estimates."
+        sentences.append(text)
     return " ".join(sentences)
 
 

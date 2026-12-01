@@ -13,6 +13,7 @@
 	import Textarea from '$lib/components/ui/textarea/textarea.svelte';
 	import { api } from '$lib/api/client';
 	import type { components } from '$lib/api/client-types';
+	import { glossed } from './glossary';
 
 	type AnswerClaim = components['schemas']['AnswerClaim'];
 	type ChatResponse = components['schemas']['ChatResponse'];
@@ -214,6 +215,16 @@
 	}
 </script>
 
+{#snippet sentence(text: string)}
+	{#each glossed(text) as segment, segmentIndex (segmentIndex)}
+		{#if segment.definition}
+			<abbr class="cursor-help underline decoration-gray-400 decoration-dotted" title={segment.definition}
+				>{segment.text}</abbr
+			>
+		{:else}{segment.text}{/if}
+	{/each}
+{/snippet}
+
 {#snippet sources(claim: AnswerClaim, response: ChatResponse)}
 	{@const facts = factsFor(claim, response)}
 	{#if facts.length > 0}
@@ -311,7 +322,7 @@
 						{@const response = message.response}
 						{@const parts = answerParts(response)}
 						{#if parts}
-							<p>{parts.lead.text}</p>
+							<p>{@render sentence(parts.lead.text)}</p>
 							{@render sources(parts.lead, response)}
 							{#if parts.note}
 								<p class="mt-1 text-xs text-amber-800 italic">{parts.note}</p>
@@ -325,7 +336,7 @@
 									<ul class="mt-1 space-y-1">
 										{#each parts.details as claim, claimIndex (claimIndex)}
 											<li>
-												<p>{claim.text}</p>
+												<p>{@render sentence(claim.text)}</p>
 												{@render sources(claim, response)}
 											</li>
 										{/each}
@@ -333,7 +344,7 @@
 								</details>
 							{/if}
 						{:else}
-							<p>{message.content}</p>
+							<p>{@render sentence(message.content)}</p>
 							{#if response.claims.length > 0}
 								<details class="mt-1 text-xs">
 									<summary class="cursor-pointer text-gray-600">

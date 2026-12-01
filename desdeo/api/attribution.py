@@ -209,12 +209,12 @@ def render_objective_reason(fact: "EvidenceFact", *, explain_subproblem: bool = 
             )
         if observed == "better" and cls in _IMPROVE:
             return (
-                f"{change} because you asked it {phrase}; the NIMBUS subproblem, which produced this solution, "
+                f"{change} because you asked it {phrase}. The NIMBUS subproblem, which produced this solution, "
                 "optimizes the objectives you asked to improve."
             )
         if observed == "better" and cls == "keep":
             return (
-                f"{change}. You asked it {phrase}; the NIMBUS subproblem only prevents it from getting worse, "
+                f"{change}. You asked it {phrase}. The NIMBUS subproblem only prevents it from getting worse, "
                 "so it may still improve."
             )
         if observed == "better":

@@ -411,6 +411,37 @@ Limits: the two How to still be this questions are the phrasings the refusal was
 test it independently. Mapping `why-05` to How (global), and `cal-01` and `cal-03` (local trade-off rates)
 to What if, are judgement calls. The mapping was made by Claude and still needs checking by the author.
 
+### Readability of the server's text
+
+`scripts/xnimbus_eval/readability.py` answers every v6 and supplement question without a model and measures
+the text the server shows. It reports Flesch reading ease (higher is easier; 60–70 is plain English), words
+per sentence, numbers per sentence and method terms per 100 words. `--code <checkout>` runs another version
+of the code on the same questions.
+
+    uv run python scripts/xnimbus_eval/readability.py --out readability.json
+    uv run python scripts/xnimbus_eval/readability.py --code <checkout of 4583cc1c^> --out before.json
+
+| 66 answers | Flesch | Words per sentence | Numbers per sentence | Method terms per 100 words |
+|---|---|---|---|---|
+| Before the plain-sentence rewrite (4583cc1c^) | 41.6 | 21.0 | 2.95 | 2.3 |
+| After it (7b89e1a9) | 54.2 | 15.8 | 1.26 | 3.3 |
+| With the I9 sentence splits | 55.7 | 14.6 | 1.06 | 3.3 |
+
+The I9 changes split the longest sentences without changing what they say:
+- The preference answers give the aspiration levels and the classified solution as two sentences.
+- The multiplier answer gives the values first, then which ones the trade-off estimates use.
+- Two why-answer reasons are split at the semicolon.
+- A successful solver status no longer repeats the raw solver message; the message stays in the cited fact.
+
+Method terms are kept. In the web chat, terms such as "Lagrange multipliers", "subproblem", "nadir" or
+"Pareto optimal" are underlined with a short definition on hover (`webui/.../xnimbus/glossary.ts`, which
+follows `method_concepts.py`).
+
+The formula counts syllables with a vowel-group rule and treats a number as one short word. Its scores
+compare versions of this text; they say nothing about whether decision makers understand it. That is the
+comprehension quiz of the user study (I10). The before-and-after rows answer the same questions, but the old
+code answers the 10 supplement questions with fallbacks.
+
 ## 8. One real chat turn through the API
 
 Uses an in-memory database and never touches `test.db`:
