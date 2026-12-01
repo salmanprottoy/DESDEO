@@ -54,7 +54,7 @@
 	import type { ProblemInfo, Solution, SolutionType, MethodMode, PeriodKey } from '$lib/types';
 	import type { Response } from './types';
 	import EndStateView from '../GNIMBUS/components/EndStateView.svelte';
-	import XNimbusChat from '$lib/components/custom/xnimbus/xnimbus-chat.svelte';
+	import XNimbusChat, { type SourceSelection } from '$lib/components/custom/xnimbus/xnimbus-chat.svelte';
 
 
 	import {
@@ -162,6 +162,19 @@
 	});
 	let yearlist = $state<string[]>([]);
 	let selectedPeriod = $state<PeriodKey>('period1');
+
+	// A value the chat cited, outlined in the solution table for a few seconds (research note I8).
+	let chatHighlight = $state<{ row: number; symbol: string } | null>(null);
+	let chatHighlightTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function showChatSource(stateId: number | null, source: SourceSelection) {
+		const row = chosen_solutions.findIndex(
+			(solution) => solution.state_id === stateId && solution.solution_index === source.solutionIndex
+		);
+		clearTimeout(chatHighlightTimer);
+		chatHighlight = row >= 0 ? { row, symbol: source.symbol } : null;
+		chatHighlightTimer = setTimeout(() => (chatHighlight = null), 5000);
+	}
 	let geoJSON = $state<object | undefined>(undefined);
 	let mapName = $state<string | undefined>(undefined);
 	let mapDescription = $state<string | undefined>(undefined);
@@ -563,6 +576,7 @@
 	});
 
 	onDestroy(() => {
+		clearTimeout(chatHighlightTimer);
 		// Reset method selection store on component destroy
 		methodSelection.set(null, null);
 	});
@@ -704,6 +718,7 @@
 				problemId={problem.id}
 				stateId={selectedChatSolution?.state_id ?? null}
 				solutionIndex={selectedChatSolution?.solution_index ?? 0}
+				onSourceSelect={(source) => showChatSource(selectedChatSolution?.state_id ?? null, source)}
 			/>
 		{/if}
 	{/snippet}
@@ -843,6 +858,7 @@
 					handle_row_click={handle_solution_click}
 					{isSaved}
 					{selected_type_solutions}
+					highlightedCell={chatHighlight}
 					secondaryObjectiveValues={selected_type_solutions === 'current'
 						? problem
 							? [

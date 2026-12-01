@@ -1,3 +1,12 @@
+<script module lang="ts">
+	/** A cited objective value the page can point at (research note I8: sources next to each sentence). */
+	export interface SourceSelection {
+		solutionIndex: number;
+		symbol: string;
+		evidenceId: string;
+	}
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Button from '$lib/components/ui/button/button.svelte';
@@ -22,6 +31,13 @@
 		problemId: number;
 		stateId: number | null;
 		solutionIndex: number;
+		onSourceSelect?: (source: SourceSelection) => void;
+	}
+
+	interface AnswerParts {
+		lead: AnswerClaim;
+		details: AnswerClaim[];
+		note: string;
 	}
 
 	const STATUS_LABELS: Record<ChatStatus, { text: string; tone: string }> = {
@@ -34,7 +50,7 @@
 		unavailable: { text: 'No model or computed answer is available', tone: 'text-gray-600' }
 	};
 
-	let { problemId, stateId, solutionIndex }: Props = $props();
+	let { problemId, stateId, solutionIndex, onSourceSelect }: Props = $props();
 	let question = $state('');
 	let isSending = $state(false);
 	let messages = $state<Message[]>([]);
@@ -90,6 +106,34 @@
 		}
 		const shown = symbol !== undefined ? { symbol, ...rest } : fact.value;
 		return `${fact.kind.replaceAll('_', ' ')}: ${JSON.stringify(shown)}${where}`;
+	}
+
+	function sourceLabel(fact: EvidenceFact): string {
+		const value = fact.value as { name?: unknown; symbol?: unknown; value?: unknown };
+		const name = typeof value.name === 'string' ? value.name : typeof value.symbol === 'string' ? value.symbol : null;
+		const index = fact.source.solution_index;
+		const where = typeof index === 'number' ? ` · solution ${index + 1}` : '';
+		if (fact.kind === 'objective_value' && name !== null && typeof value.value === 'number') {
+			return `${name} ${value.value.toFixed(2)}${where}`;
+		}
+		const kind = fact.kind.replaceAll('_', ' ');
+		return `${name !== null ? `${name} ${kind}` : kind}${where}`;
+	}
+
+	function sourceTarget(fact: EvidenceFact): SourceSelection | null {
+		const value = fact.value as { symbol?: unknown };
+		const index = fact.source.solution_index;
+		if (fact.kind !== 'objective_value' || typeof value.symbol !== 'string' || typeof index !== 'number') return null;
+		return { solutionIndex: index, symbol: value.symbol, evidenceId: fact.evidence_id };
+	}
+
+	/** One sentence first, the rest under "More detail"; any server note (partial answers) stays visible. */
+	function answerParts(response: ChatResponse): AnswerParts | null {
+		if (response.claims.length === 0) return null;
+		const shown = response.claims.map((claim) => claim.text.trim()).join(' ');
+		if (!response.answer.startsWith(shown)) return null;
+		const [lead, ...details] = response.claims;
+		return { lead, details, note: response.answer.slice(shown.length).trim() };
 	}
 
 	function factsFor(claim: AnswerClaim, response: ChatResponse): EvidenceFact[] {
@@ -170,6 +214,36 @@
 	}
 </script>
 
+{#snippet sources(claim: AnswerClaim, response: ChatResponse)}
+	{@const facts = factsFor(claim, response)}
+	{#if facts.length > 0}
+		<ul class="mt-0.5 flex flex-wrap gap-1" aria-label="Sources">
+			{#each facts as fact (fact.evidence_id)}
+				{@const target = sourceTarget(fact)}
+				<li>
+					{#if target && onSourceSelect}
+						<button
+							type="button"
+							class="rounded-full border border-blue-200 bg-blue-50 px-1.5 text-[11px] text-blue-800 hover:bg-blue-100"
+							title={`${describeFact(fact)} — show in the solution table`}
+							onclick={() => onSourceSelect(target)}
+						>
+							{sourceLabel(fact)}
+						</button>
+					{:else}
+						<span
+							class="rounded-full border border-gray-200 bg-white px-1.5 text-[11px] text-gray-600"
+							title={describeFact(fact)}
+						>
+							{sourceLabel(fact)}
+						</span>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+{/snippet}
+
 <section class="rounded-lg border bg-white p-3 shadow-sm" aria-labelledby="xnimbus-chat-title">
 	<div class="mb-2 flex items-center justify-between gap-2">
 		<h2 id="xnimbus-chat-title" class="text-sm font-semibold">Ask about solution {solutionIndex + 1}</h2>
@@ -231,9 +305,52 @@
 						? 'ml-6 rounded bg-blue-50 p-2 text-sm'
 						: 'mr-6 rounded bg-gray-50 p-2 text-sm'}
 				>
-					<p>{message.content}</p>
-					{#if message.response}
+					{#if !message.response}
+						<p>{message.content}</p>
+					{:else}
 						{@const response = message.response}
+						{@const parts = answerParts(response)}
+						{#if parts}
+							<p>{parts.lead.text}</p>
+							{@render sources(parts.lead, response)}
+							{#if parts.note}
+								<p class="mt-1 text-xs text-amber-800 italic">{parts.note}</p>
+							{/if}
+							{#if parts.details.length > 0}
+								<details class="mt-1 text-sm">
+									<summary class="cursor-pointer text-xs text-gray-600">
+										More detail ({parts.details.length}
+										{parts.details.length === 1 ? 'sentence' : 'sentences'})
+									</summary>
+									<ul class="mt-1 space-y-1">
+										{#each parts.details as claim, claimIndex (claimIndex)}
+											<li>
+												<p>{claim.text}</p>
+												{@render sources(claim, response)}
+											</li>
+										{/each}
+									</ul>
+								</details>
+							{/if}
+						{:else}
+							<p>{message.content}</p>
+							{#if response.claims.length > 0}
+								<details class="mt-1 text-xs">
+									<summary class="cursor-pointer text-gray-600">
+										Evidence ({response.evidence.length}
+										{response.evidence.length === 1 ? 'item' : 'items'})
+									</summary>
+									<ul class="mt-1 space-y-1">
+										{#each response.claims as claim, claimIndex (claimIndex)}
+											<li>
+												<p class="font-medium">{claim.text}</p>
+												{@render sources(claim, response)}
+											</li>
+										{/each}
+									</ul>
+								</details>
+							{/if}
+						{/if}
 						<p class="mt-1 text-xs {STATUS_LABELS[response.status].tone}">
 							{STATUS_LABELS[response.status].text}
 						</p>
@@ -245,26 +362,6 @@
 									: ''}
 							{/if}
 						</p>
-						{#if response.claims.length > 0}
-							<details class="mt-1 text-xs">
-								<summary class="cursor-pointer text-gray-600">
-									Evidence ({response.evidence.length}
-									{response.evidence.length === 1 ? 'item' : 'items'})
-								</summary>
-								<ul class="mt-1 space-y-1">
-									{#each response.claims as claim, claimIndex (claimIndex)}
-										<li>
-											<p class="font-medium">{claim.text}</p>
-											<ul class="ml-3 list-disc text-gray-600">
-												{#each factsFor(claim, response) as fact (fact.evidence_id)}
-													<li title={fact.evidence_id}>{describeFact(fact)}</li>
-												{/each}
-											</ul>
-										</li>
-									{/each}
-								</ul>
-							</details>
-						{/if}
 						{#if response.follow_up_questions.length > 0}
 							<div class="mt-2 flex flex-wrap gap-1">
 								{#each response.follow_up_questions as followUp, followUpIndex (followUpIndex)}

@@ -135,6 +135,7 @@
 		isFrozen = false,
 		personalResultIndex,
 		isDecisionMaker,
+		highlightedCell = null,
 	}: {
 		problem: ProblemInfo;
 		solverResults: Array<Solution>;
@@ -151,7 +152,17 @@
 		isFrozen?: boolean;
 		personalResultIndex?: number | null;
 		isDecisionMaker?: boolean;
+		/** An objective value cited by the XNIMBUS chat, outlined so the decision maker can find it. */
+		highlightedCell?: { row: number; symbol: string } | null;
 	} = $props();
+
+	function isHighlighted(rowIndex: number, columnId: string): boolean {
+		return (
+			highlightedCell !== null &&
+			highlightedCell.row === rowIndex &&
+			columnId === `objective_values_${highlightedCell.symbol}`
+		);
+	}
 
 	// Get the display accuracy
 	let displayAccuracy = $derived.by(() => getDisplayAccuracy(problem));
@@ -601,11 +612,14 @@
 						>
 							{#each row.getVisibleCells() as cell, cellIndex (cell.id)}
 								<Table.Cell
-									class={isFirstCell(cellIndex)
+									class="{isFirstCell(cellIndex)
 										? selectedSolutions.includes(row.index)
 											? 'border-l-10 border-blue-600'
 											: 'border-l-10'
-										: ''}
+										: ''} {isHighlighted(row.index, cell.column.id)
+										? 'bg-amber-100 ring-2 ring-amber-500 ring-inset'
+										: ''}"
+									data-highlighted={isHighlighted(row.index, cell.column.id) || undefined}
 									style={`width: ${cell.column.getSize()}px`}
 								>
 									<FlexRender content={cell.column.columnDef.cell} context={cell.getContext()} />

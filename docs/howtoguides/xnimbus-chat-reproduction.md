@@ -479,6 +479,12 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
   Unsafe answers, unsupported claims, coverage and block rates are unchanged. The second-to-last row counts
   answers to unanswerable questions the rules missed, which the intent check refuses. The partial answers that
   remain mostly carry the model's own "partial" label or lost evidence.
+- In the web chat an answer shows its first verified sentence first; the remaining sentences sit under "More
+  detail", and a partial answer's note stays visible under the first sentence. Each sentence lists its
+  sources as small chips (the cited facts; hover for the full fact). A chip for an objective value is a
+  button: it outlines that value in the "Current solutions" table for five seconds (research note I8;
+  `webui/src/lib/components/custom/xnimbus/xnimbus-chat.svelte`). Answers whose text is not the joined
+  sentences (older template answers) keep the earlier layout with an "Evidence" list.
 - The problem defines no units, so a shown sentence may not name one (euros, dollars, litres, ...), even
   misspelled: "The cost of solution 1 is -3.30 eruos" (held-out run 3597039) is removed. The sentence is read
   after typo correction, and the corrector turns a word into a unit only after a number or "in", "per" or
