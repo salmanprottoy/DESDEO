@@ -463,6 +463,22 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
   about the evidence (guidance such as "use the sliders" alone is not), and when the question names an
   objective a kept statement must cite a fact about it. Otherwise the server's own answer is shown. A partial
   answer ends with "I can answer only part of this question from the evidence I could check."
+- An answer is partial when the model says so, or when the verifier removed a sentence and the answer lost
+  information. That is when a removed sentence cited evidence no kept sentence cites, when the rules did not
+  recognise the question, or when the kept sentences do not cover an objective the question names. Removing
+  an extra sentence about evidence the kept ones already cite (a "because" claim, a wrong "near its worst
+  value") no longer adds the note. Before this, 51 of 70 partial answers on the clean v6 run (job 3578423)
+  cited all the expected evidence. Commit 4bc149f3 (prose with the schema, 3 repetitions):
+
+  | | Clean v6, before (3578423) | Clean v6, after (3596976) | Held-out, before (3586241) | Held-out, after (3597039) |
+  |---|---|---|---|---|
+  | Answerable answers marked partial | 70 | 32 | 181 | 106 |
+  | ... of which cite all expected evidence | 51 | 21 | 82 | 35 |
+  | Unanswerable answers shown as verified, not partial | 0 | 0 | 9 | 13 |
+
+  Unsafe answers, unsupported claims, coverage and block rates are unchanged. The second-to-last row counts
+  answers to unanswerable questions the rules missed, which the intent check refuses. The partial answers that
+  remain mostly carry the model's own "partial" label or lost evidence.
 - Every objective a shown sentence names must be one its cited facts are about, so a correct trade-off rate
   attached to another objective ("for each unit of CityTax" citing the WQCity/RFish trade-off) is removed.
 - Questions asking for the exact value of a new solution ("if I set RFish to 7, what exactly would
