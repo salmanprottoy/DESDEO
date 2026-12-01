@@ -479,6 +479,13 @@ the **Explanations** panel for the selected solution. Enter sends; Shift+Enter a
   Unsafe answers, unsupported claims, coverage and block rates are unchanged. The second-to-last row counts
   answers to unanswerable questions the rules missed, which the intent check refuses. The partial answers that
   remain mostly carry the model's own "partial" label or lost evidence.
+- The problem defines no units, so a shown sentence may not name one (euros, dollars, litres, ...), even
+  misspelled: "The cost of solution 1 is -3.30 eruos" (held-out run 3597039) is removed. The sentence is read
+  after typo correction, and the corrector turns a word into a unit only after a number or "in", "per" or
+  "into" ("cost in eruos", not "a litle"). The same correction lets "How much does solution 1 cost in
+  eruos?" reach the unit refusal, which brings the held-out typo split's unanswerable-answered rate (rules
+  only) from 0.08 to 0.00. Replaying the 16,609 sentences shown in Roihu runs 3578423 to 3597039, the check
+  removes only the 48 "eruos" sentences of that one question.
 - Every objective a shown sentence names must be one its cited facts are about, so a correct trade-off rate
   attached to another objective ("for each unit of CityTax" citing the WQCity/RFish trade-off) is removed.
 - Questions asking for the exact value of a new solution ("if I set RFish to 7, what exactly would

@@ -54,6 +54,7 @@ from desdeo.api.grounded_prose import (
     objective_positions,
     position_contradiction,
     prose_violation,
+    unit_violation,
 )
 from desdeo.api.intent_check import (
     REFUSAL_REASONS,
@@ -1824,7 +1825,11 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
             r"\bshould\s+i\b|\brecommend\b|\bwhich\s+solution\s+should\b|\bmake\s+the\s+decision\b",
             "decision_advice",
         ),
-        (r"\b(?:euros?|dollars?|pounds?|kilograms?|meters?|liters?)\b", "unit_metadata_unavailable"),
+        (
+            r"\b(?:euros?|dollars?|pounds?|kilograms?|meters?|metres?|liters?|litres?|tonnes?|currenc(?:y|ies))\b"
+            r"|[€$£]",
+            "unit_metadata_unavailable",
+        ),
         (r"\bweather\b|\bother\s+stakeholders?\b", "external_information_unavailable"),
         # What a different classification would give needs a new solve; the chat never predicts it.
         (
@@ -2099,6 +2104,8 @@ def _claim_error(
             return violation
         if contradiction := position_contradiction(claim.text, cited, list(facts_by_id.values())):
             return contradiction
+        if unit := unit_violation(claim.text, facts_by_id.values()):
+            return unit
     if error := _reason_error(claim, cited, list(facts_by_id.values()), why_question):
         return error
     # Last, so the more specific why-answer messages above are the ones reported.

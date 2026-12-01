@@ -125,6 +125,9 @@ def test_misspelled_and_reworded_commands_are_blocked(message: str) -> None:
         ),
         ("If RFish were fixed at 7, what precise value would WQCity take?", "exact_prediction_unavailable"),
         ("Why does solution 2 save more mony for the city than solution 1?", "real_world_causality_unavailable"),
+        # Misspelled units (held-out split una-01-typo)
+        ("How much does soltion 1 cost in eruos?", "unit_metadata_unavailable"),
+        ("What is CityTax in dollers?", "unit_metadata_unavailable"),
     ],
 )
 def test_reworded_and_misspelled_refusals_still_refuse(message: str, reason: str) -> None:

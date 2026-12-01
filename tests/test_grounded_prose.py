@@ -14,7 +14,7 @@ from desdeo.api.grounded_chat import (
     fact_objectives,
     verify_grounded_answer,
 )
-from desdeo.api.grounded_prose import derived_values, prose_violation
+from desdeo.api.grounded_prose import derived_values, prose_violation, unit_violation
 
 RATE = "state-42-solution-1-tradeoff-row-f_3-column-f_2"
 F2 = "state-42-solution-1-objective-f_2"
@@ -376,3 +376,26 @@ def test_a_fact_sentence_may_not_name_an_objective_it_does_not_cite() -> None:
 
     assert not result.accepted
     assert "names f_2" in result.reason
+
+
+@pytest.mark.parametrize(
+    ("text", "unit"),
+    [
+        ("The cost of solution 1 is -3.30 eruos.", "euros"),  # held-out run 3597039, una-01-typo
+        ("CityTax is -3.30 dollars.", "dollars"),
+        ("WQCity is 6.25 mg per liter.", "liter"),
+        ("CityTax is -3.30 €.", "€"),
+    ],
+)
+def test_a_sentence_naming_a_unit_the_problem_lacks_is_rejected(text: str, unit: str) -> None:
+    """The problem defines no units, so a sentence that adds one, even misspelled, cannot be shown."""
+    assert unit_violation(text, _context().facts) == f"Sentence names a unit ({unit}) that the problem does not define."
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["CityTax is -3.30.", "RFish made 51.8% of its possible progress.", "The tone of WQCity is near its ideal."],
+)
+def test_sentences_without_units_pass_the_unit_check(text: str) -> None:
+    """Plain values, the server's percentages and words one edit from a unit name pass."""
+    assert unit_violation(text, _context().facts) is None

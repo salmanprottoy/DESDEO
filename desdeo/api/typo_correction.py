@@ -238,9 +238,128 @@ _KEEP = frozenset(
         "explainer",
         "eminence",
         "weathered",
+        # Words one edit from a unit name (checked against /usr/share/dict/words), with plurals
+        "eros",
+        "eurus",
+        "kymogram",
+        "kymograms",
+        "liber",
+        "libers",
+        "lier",
+        "liers",
+        "lifer",
+        "lifers",
+        "lifter",
+        "lifters",
+        "liker",
+        "likers",
+        "limer",
+        "limers",
+        "liner",
+        "liners",
+        "linter",
+        "linters",
+        "lire",
+        "lires",
+        "lister",
+        "listers",
+        "literose",
+        "literoses",
+        "lithe",
+        "lithes",
+        "litra",
+        "litras",
+        "litter",
+        "litters",
+        "littress",
+        "liver",
+        "livers",
+        "livre",
+        "livres",
+        "loiter",
+        "loiters",
+        "luter",
+        "luters",
+        "mater",
+        "maters",
+        "meeter",
+        "meeters",
+        "melter",
+        "melters",
+        "mere",
+        "meres",
+        "mester",
+        "mesters",
+        "metel",
+        "metels",
+        "meteor",
+        "meteors",
+        "mether",
+        "methers",
+        "metier",
+        "metiers",
+        "metra",
+        "metras",
+        "metretes",
+        "metze",
+        "metzes",
+        "mewer",
+        "mewers",
+        "miter",
+        "miters",
+        "mitre",
+        "mitres",
+        "moter",
+        "moters",
+        "muter",
+        "muters",
+        "pfund",
+        "pfunds",
+        "poind",
+        "poinds",
+        "pond",
+        "ponds",
+        "tenne",
+        "tennes",
+        "tinne",
+        "tinnes",
+        "tone",
+        "tones",
+        "tonna",
+        "tonnas",
+        "tonner",
+        "tonners",
     }
 )
 _WORD = re.compile(r"[A-Za-z]+")
+
+
+# Units, so a misspelled unit ("eruos") reaches the unit refusal; the problem defines none.
+UNITS = frozenset(
+    {
+        "euro",
+        "euros",
+        "dollar",
+        "dollars",
+        "pound",
+        "pounds",
+        "kilogram",
+        "kilograms",
+        "meter",
+        "meters",
+        "metre",
+        "metres",
+        "liter",
+        "liters",
+        "litre",
+        "litres",
+        "tonne",
+        "tonnes",
+        "currency",
+        "currencies",
+    }
+)
+_UNIT_SLOT = re.compile(r"(?:\d|\b(?:in|per|into))\s*$", re.IGNORECASE)
 
 
 def _distance(a: str, b: str, limit: int) -> int:
@@ -281,7 +400,7 @@ def objective_terms(facts: Iterable[EvidenceFact]) -> dict[str, str]:
 def correct_typos(message: str, facts: Iterable[EvidenceFact] = ()) -> tuple[str, list[tuple[str, str]]]:
     """Return the message with misspelled domain words replaced, and the (typo, correction) pairs made."""
     names = objective_terms(facts)
-    vocabulary = {term: term for term in DOMAIN_TERMS} | names
+    vocabulary = {term: term for term in DOMAIN_TERMS | UNITS} | names
     corrections: list[tuple[str, str]] = []
 
     def replace(match: re.Match[str]) -> str:
@@ -298,6 +417,9 @@ def correct_typos(message: str, facts: Iterable[EvidenceFact] = ()) -> tuple[str
         if len(best) > 1 and all(best[-1].startswith(term) for term in best):  # forms of one word: objective(s)
             best = [max(best, key=len)]
         if len(best) != 1:  # no candidate, or a tie the chat cannot decide
+            return word
+        # A unit only where one fits ("cost in eruos", "3 dollers"), so "a litle" does not become "a litre".
+        if best[0] in UNITS and not _UNIT_SLOT.search(match.string[: match.start()]):
             return word
         corrections.append((word, vocabulary[best[0]]))
         return vocabulary[best[0]]

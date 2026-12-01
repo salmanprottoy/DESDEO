@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from typing import Any, Literal
 
 from desdeo.api.evidence import EvidenceFact
+from desdeo.api.typo_correction import correct_typos
 
 ExplanationMode = Literal["template", "prose"]
 ClaimRole = Literal["fact", "interpretation", "guidance", "attribution"]
@@ -133,6 +134,31 @@ _VIOLATIONS: list[tuple[str, re.Pattern[str]]] = [
     ("unsupported because-claim", re.compile(r"\bbecause\b", re.IGNORECASE)),
 ]
 _DIGIT = re.compile(r"(?<![A-Za-z_\d])\d")
+
+
+UNIT_WORDS = re.compile(
+    r"\b(?:euros?|dollars?|pounds?|kilo(?:gram)?s?|kg|grams?|(?:centi|milli|kilo)?(?:meters?|metres?)"
+    r"|(?:milli)?(?:liters?|litres?)|tonnes?|currenc(?:y|ies))\b|[€$£]",
+    re.IGNORECASE,
+)
+
+
+def unit_violation(text: str, facts: Iterable[EvidenceFact]) -> str | None:
+    """A sentence may name only units the problem defines; this problem's objectives define none.
+
+    Misspelled units count ("-3.30 eruos" is a currency the evidence never gives), so the sentence is read
+    after typo correction. Percentages are not units here: the server derives progress values as percentages.
+    """
+    declared = {
+        str(objective.get("unit")).casefold()
+        for objective in _problem_objectives(facts).values()
+        if objective.get("unit")
+    }
+    corrected, _ = correct_typos(text)
+    named = {match.group(0).casefold() for match in UNIT_WORDS.finditer(corrected)} - declared
+    if named:
+        return f"Sentence names a unit ({', '.join(sorted(named))}) that the problem does not define."
+    return None
 
 
 def prose_violation(text: str, role: str) -> str | None:
