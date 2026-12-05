@@ -99,7 +99,7 @@
 	}
 
 	interface AnswerParts {
-		lead: AnswerClaim;
+		visible: AnswerClaim[];
 		details: AnswerClaim[];
 		note: string;
 	}
@@ -170,9 +170,9 @@
 			(!cloudSelected || cloudConsent)
 	);
 	let starterQuestions = $derived([
-		`What are the objective values in solution ${solutionIndex + 1}?`,
+		`Explain solution ${solutionIndex + 1} in plain language`,
 		`What inputs produced solution ${solutionIndex + 1}?`,
-		`Which objectives are active in solution ${solutionIndex + 1}?`
+		`Which objectives have active trade-offs in solution ${solutionIndex + 1}?`
 	]);
 
 	$effect(() => {
@@ -260,17 +260,36 @@
 		return { solutionIndex: index, symbol: value.symbol, evidenceId: fact.evidence_id };
 	}
 
-	/** One sentence first, the rest under the disclosure drawer; any server partial note stays visible. */
+	/** Show 2 prose claims when no card/table is attached, or 1 lead claim above a card/table. */
 	function answerParts(response: ChatResponse): AnswerParts | null {
 		if (response.claims.length === 0) return null;
 		const shown = response.claims.map((claim) => claim.text.trim()).join(' ');
 		if (!response.answer.startsWith(shown)) return null;
-		const [lead, ...details] = response.claims;
-		return { lead, details, note: response.answer.slice(shown.length).trim() };
+		const hasPrimaryBlock = Boolean(response.presentation?.draft_move || response.presentation?.data_table);
+		const visibleCount = hasPrimaryBlock ? 1 : 2;
+		return {
+			visible: response.claims.slice(0, visibleCount),
+			details: response.claims.slice(visibleCount),
+			note: response.answer.slice(shown.length).trim()
+		};
 	}
 
 	function factsFor(claim: AnswerClaim, response: ChatResponse): EvidenceFact[] {
 		return response.evidence.filter((fact) => claim.evidence_ids.includes(fact.evidence_id));
+	}
+
+	function visibleFacts(claims: AnswerClaim[], response: ChatResponse): EvidenceFact[] {
+		const seen = new Set<string>();
+		const out: EvidenceFact[] = [];
+		for (const claim of claims) {
+			for (const fact of factsFor(claim, response)) {
+				if (!seen.has(fact.evidence_id)) {
+					seen.add(fact.evidence_id);
+					out.push(fact);
+				}
+			}
+		}
+		return out;
 	}
 
 	function badgeFor(response: ChatResponse): { text: string; tone: string; hint: string } {
@@ -403,8 +422,7 @@
 	{/each}
 {/snippet}
 
-{#snippet sources(claim: AnswerClaim, response: ChatResponse)}
-	{@const facts = factsFor(claim, response)}
+{#snippet sourceChips(facts: EvidenceFact[])}
 	{#if facts.length > 0}
 		<ul class="mt-0.5 flex flex-wrap gap-1" aria-label="Sources">
 			{#each facts as fact (fact.evidence_id)}
@@ -431,6 +449,10 @@
 			{/each}
 		</ul>
 	{/if}
+{/snippet}
+
+{#snippet sources(claim: AnswerClaim, response: ChatResponse)}
+	{@render sourceChips(factsFor(claim, response))}
 {/snippet}
 
 {#snippet draftMoveCard(move: DraftMove, isStale: boolean, msgStateId: number, msgSolIdx: number)}
@@ -657,8 +679,12 @@
 
 						<!-- Chunk 1: Direct takeaway + clickable source chips -->
 						{#if parts}
-							<p>{@render sentence(parts.lead.text)}</p>
-							{@render sources(parts.lead, response)}
+							<p>
+								{#each parts.visible as claim, cIdx (cIdx)}
+									{#if cIdx > 0}{' '}{/if}<span>{@render sentence(claim.text.trim())}</span>
+								{/each}
+							</p>
+							{@render sourceChips(visibleFacts(parts.visible, response))}
 							{#if parts.note}
 								<p class="mt-1 text-xs text-amber-800 italic">{parts.note}</p>
 							{/if}

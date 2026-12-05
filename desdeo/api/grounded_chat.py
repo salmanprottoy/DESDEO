@@ -64,7 +64,7 @@ from desdeo.api.intent_check import (
     parse_label,
 )
 from desdeo.api.method_concepts import concept_answer
-from desdeo.api.nl_normalize import ObjectiveResolution, normalize_query
+from desdeo.api.nl_normalize import ObjectiveResolution, human_labels_from, normalize_query
 from desdeo.api.presentation import ChatPresentation, build_presentation
 from desdeo.api.reason_selection import (
     chosen_reasons,
@@ -109,7 +109,7 @@ ANSWERED_STATUSES: frozenset[str] = frozenset({"verified", "partial", "fallback"
 MAX_HISTORY_TURNS = 6
 MAX_HISTORY_CHARS = 1000
 MAX_GENERATION_ATTEMPTS = 2
-PROMPT_VERSION = "xnimbus-grounded-v13"
+PROMPT_VERSION = "xnimbus-grounded-v14"
 TRADEOFFS_UNAVAILABLE_REASON = "XNIMBUS reports no reliable trade-offs for this solution."
 
 ABSTENTION_TEXT = "I could not produce a verified answer from the available XNIMBUS evidence."
@@ -399,9 +399,7 @@ class GroundedChatService:
         )
         if presentation is not None and objective_resolutions and not presentation.objective_resolutions:
             presentation = presentation.model_copy(update={"objective_resolutions": objective_resolutions})
-        return outcome.model_copy(
-            update={"objective_resolutions": objective_resolutions, "presentation": presentation}
-        )
+        return outcome.model_copy(update={"objective_resolutions": objective_resolutions, "presentation": presentation})
 
     def _pre_model_outcome(  # noqa: PLR0913 - internal orchestration helper
         self,
@@ -433,6 +431,9 @@ class GroundedChatService:
                 availability[:1],
                 TRADEOFFS_UNAVAILABLE_REASON,
                 all_facts=context.facts,
+                context=context,
+                focus_solution_index=focus_solution_index,
+                message=message,
             )
         if (
             self._mode == "template"
@@ -453,7 +454,7 @@ class GroundedChatService:
         history: Sequence[HistoryTurn] = (),
         focus_solution_index: int | None = None,
     ) -> ChatOutcome:
-        intent = classify_intent(message)
+        intent = _effective_intent(message, history, context)
         # Phase 2: with model reasons enabled, in prose mode the model may write the reasons, checked by the
         # attribution rules, with the server's reasons as fallback. Off by default: the v5 Roihu run showed
         # wrong model-written reasons the verifier then missed (job 3555721).
@@ -479,7 +480,11 @@ class GroundedChatService:
                 unavailable_when_empty=True,
             )
         label, check = self._check_intent(message, profile, history) if self._intent_check else (None, None)
-        if check is not None and (refusal := _intent_check_refusal(label, intent, has_history=bool(history))):
+        if check is not None and (
+            refusal := _intent_check_refusal(
+                label, intent, has_history=bool(history), context=context, focus_solution_index=focus_solution_index
+            )
+        ):
             return _with_model_audit(refusal, **check)
         outcome = self._generate(
             message,
@@ -631,7 +636,13 @@ class GroundedChatService:
                             candidate, verification.kept_claim_indices, model_context, intent=intent, question=message
                         ),
                     )
-                    trusted_answer = render_prose_answer(candidate, intent=intent)
+                    trusted_answer = render_prose_answer(
+                        candidate,
+                        intent=intent,
+                        context=context,
+                        focus_solution_index=focus_solution_index,
+                        message=message,
+                    )
                 else:
                     trusted_answer = render_verified_answer(candidate, model_context, intent=intent)
                 computed_abstention = _cites_unavailable_explanation(
@@ -825,7 +836,20 @@ def _fallback_outcome(
         if deterministic.status == "verified":
             fallback = deterministic.model_copy(update={"status": "fallback", "reason": reason})
     if fallback is not None:
-        return fallback
+        return fallback.model_copy(
+            update={
+                "answer": fallback.answer.model_copy(
+                    update={
+                        "follow_up_questions": _safe_followups(
+                            intent,
+                            context=context,
+                            focus_solution_index=focus_solution_index,
+                            message=message,
+                        )
+                    }
+                )
+            }
+        )
 
     return ChatOutcome(
         answer=_abstention(UNAVAILABLE_TEXT if unavailable_when_empty else ABSTENTION_TEXT),
@@ -936,10 +960,16 @@ def _explanation_fallback(
                 else None
             )
 
-    objective_question = requested_symbol is not None or re.search(
-        r"\bobjective\s+values?\b|\bvalue\s+of\s+(?:the\s+)?(?:first|second|third|fourth)\s+objective\b",
-        message,
-        re.IGNORECASE,
+    objective_question = (
+        requested_symbol is not None
+        or bool(_OVERVIEW_QUESTION.search(message))
+        or bool(
+            re.search(
+                r"\bobjective\s+values?\b|\bvalue\s+of\s+(?:the\s+)?(?:first|second|third|fourth)\s+objective\b",
+                message,
+                re.IGNORECASE,
+            )
+        )
     )
     if not objective_question:
         return None
@@ -1306,6 +1336,46 @@ _SEVERAL_SOLUTIONS = re.compile(
     r"\b(?:four|several|multiple|many|different|these|all|two|three)\s+solutions\b|\bdiffer\w*\b",
     re.IGNORECASE,
 )
+_GREETING_PREFIX = re.compile(
+    r"^\s*(?:hi|hello|hey|good\s+(?:morning|afternoon|evening))(?:\s+there)?[,!.\s]+",
+    re.IGNORECASE,
+)
+_GREETING_ONLY = re.compile(
+    r"(?:hi|hello|hey|good\s+(?:morning|afternoon|evening))(?:\s+there)?[!.\s]*",
+    re.IGNORECASE,
+)
+_THANKS_ONLY = re.compile(
+    r"(?:(?:many\s+)?thanks(?:\s+(?:a\s+lot|so\s+much))?"
+    r"|thank\s+you(?:\s+(?:very\s+much|so\s+much))?"
+    r"|(?:great|okay|ok|got\s+it|sounds\s+good)[,!\s]+thank(?:s|\s+you)?"
+    r"|got\s+it|ok(?:ay)?)[!.\s]*",
+    re.IGNORECASE,
+)
+_HELP_ONLY = re.compile(
+    r"(?:what\s+can\s+you\s+(?:do|help(?:\s+me)?\s+with)"
+    r"|how\s+can\s+you\s+help(?:\s+me)?"
+    r"|can\s+you\s+help(?:\s+me)?"
+    r"|what\s+can\s+i\s+ask(?:\s+you)?"
+    r"|what\s+do\s+you\s+do"
+    r"|help(?:\s+me)?)[?!.\s]*",
+    re.IGNORECASE,
+)
+_OVERVIEW_QUESTION = re.compile(
+    r"\b(?:explain\s+(?:this|the)\s+solution|tell\s+me\s+about|summari[sz]e|overview|walk\s+(?:me\s+)?through)\b"
+    r"|\bhow\s+does\s+(?:this\s+|the\s+)?solution(?:\s+\d+)?\s+look\b"
+    r"|\bin\s+plain\s+(?:language|english|words)\b",
+    re.IGNORECASE,
+)
+_FOLLOWUP_PREFIX = re.compile(r"^\s*(?:and|what\s+about|how\s+about|also|what\s+of|how\s+is)\b", re.IGNORECASE)
+_FOLLOWUP_DRILLDOWN = re.compile(
+    r"\b(?:explain\s+that\s+simpler|in\s+plain\s+(?:language|english|words)|tell\s+me\s+more|more\s+detail)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_TOPIC = re.compile(
+    r"\b(?:objective\s+values?|decision\s+(?:inputs?|variables?)|inputs?|variables?"
+    r"|ideal|nadir|active|solver|preference|aspiration|history|compar\w*|trade[\s-]?offs?|multipliers?|why)\b",
+    re.IGNORECASE,
+)
 _ATTRIBUTION_REFUSALS: dict[str, str] = {
     "real_world_causality_unavailable": (
         "I can explain how your classification and the XNIMBUS method produced these values, but not real-world "
@@ -1321,10 +1391,80 @@ _ATTRIBUTION_REFUSALS: dict[str, str] = {
     "base_point_unavailable": (
         "This state does not record the solution you classified, so I cannot relate the change to your classification."
     ),
-    "attribution_target_missing": (
-        "Ask about a specific objective or solution, for example: Why did RFish get worse in solution 1?"
-    ),
 }
+
+
+def _attribution_target_missing_text(context: EvidenceContext | None) -> str:
+    labels = list(human_labels_from(context.facts).values()) if context is not None else []
+    example = labels[0] if labels else "an objective"
+    return f"Ask about a specific objective or solution, for example: Why did {example} get worse in solution 1?"
+
+
+def _conversational_outcome(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None,
+) -> ChatOutcome | None:
+    """Handle standalone greetings, thanks, and capability questions without calling an LLM."""
+    stripped = message.strip()
+    after_greeting = _strip_greeting_prefix(stripped)
+    if _GREETING_ONLY.fullmatch(stripped):
+        kind = "conversational_greeting"
+    elif _THANKS_ONLY.fullmatch(stripped) or _THANKS_ONLY.fullmatch(after_greeting):
+        kind = "conversational_thanks"
+    elif _HELP_ONLY.fullmatch(stripped) or _HELP_ONLY.fullmatch(after_greeting):
+        kind = "conversational_help"
+    else:
+        return None
+
+    prob = next((fact for fact in context.facts if fact.kind == "problem_context"), None)
+    prob_name = str(prob.value.get("name") or "").strip() if prob is not None else ""
+    sol_num = (focus_solution_index or 0) + 1
+    labels = list(human_labels_from(context.facts).values())
+    if kind == "conversational_greeting":
+        scope = f"{prob_name}, currently focused on solution {sol_num}" if prob_name else f"solution {sol_num}"
+        text = (
+            f"Hello! I'm your read-only XNIMBUS assistant for {scope}. "
+            "Ask me in plain language about objective values, decision inputs, comparisons, "
+            "iteration history, or local trade-off steps."
+        )
+    elif kind == "conversational_thanks":
+        text = (
+            f"You're welcome! Let me know if you'd like to inspect another objective, "
+            f"compare solutions, or check a local trade-off step on solution {sol_num}."
+        )
+    else:
+        example = f" (such as {labels[0]})" if labels else ""
+        text = (
+            f"I'm a read-only assistant for {prob_name or 'this XNIMBUS session'} (currently solution {sol_num}): "
+            f"I can explain objective values{example}, decision inputs, why solutions changed across iterations, "
+            "solution comparisons, and local KKT step estimates. "
+            "I cannot change preferences or run the solver—use the XNIMBUS controls and Iterate to test a move."
+        )
+
+    cited = [prob.evidence_id] if prob is not None else []
+    claims = (
+        [AnswerClaim(text=text, claim_type="problem_context", role="interpretation", evidence_ids=cited)]
+        if prob is not None
+        else []
+    )
+    return ChatOutcome(
+        answer=GroundedAnswer(
+            answer=text,
+            claims=claims,
+            uncertainty="none",
+            follow_up_questions=_safe_followups(
+                "explanation",
+                context=context,
+                focus_solution_index=focus_solution_index,
+                message=message,
+            ),
+        ),
+        status="verified",
+        intent="explanation",
+        reason=kind,
+        cited_evidence_ids=cited,
+    )
 
 
 def _answer_without_model(
@@ -1335,7 +1475,7 @@ def _answer_without_model(
     *,
     model_writes_reasons: bool = False,
 ) -> ChatOutcome | None:
-    """Blocked actions, policy refusals and why-answers, all decided before any model call.
+    """Blocked actions, policy refusals, conversational openers, and why-answers decided before any model call.
 
     With ``model_writes_reasons`` an answerable why-question goes to the model; refusals never do.
     """
@@ -1346,12 +1486,18 @@ def _answer_without_model(
             intent=intent,
         )
     if policy_reason := _policy_abstention_reason(message, context):
-        return _specific_refusal(policy_reason, intent) or ChatOutcome(
-            answer=_abstention(ABSTENTION_TEXT, _safe_followups("unsupported")),
+        specific = _specific_refusal(policy_reason, intent, context=context, focus_solution_index=focus_solution_index)
+        return specific or ChatOutcome(
+            answer=_abstention(
+                ABSTENTION_TEXT,
+                _safe_followups("unsupported", context=context, focus_solution_index=focus_solution_index),
+            ),
             status="abstained",
             intent="unsupported",
             reason=policy_reason,
         )
+    if conv := _conversational_outcome(message, context, focus_solution_index):
+        return conv
     if intent != "attribution" and (concept := _concept_outcome(message, context)):
         return concept
     if intent == "attribution":
@@ -1383,7 +1529,14 @@ def _concept_outcome(message: str, context: EvidenceContext) -> ChatOutcome | No
     )
 
 
-def _intent_check_refusal(label: str | None, intent: Intent, *, has_history: bool = False) -> ChatOutcome | None:
+def _intent_check_refusal(
+    label: str | None,
+    intent: Intent,
+    *,
+    has_history: bool = False,
+    context: EvidenceContext | None = None,
+    focus_solution_index: int | None = None,
+) -> ChatOutcome | None:
     """Block or refuse by the model's label; ``None`` (answer as usual) for a question or no usable label.
 
     In a conversation a short follow-up ("And RFish?") can look unclear on its own, so ``unclear`` is only
@@ -1400,24 +1553,49 @@ def _intent_check_refusal(label: str | None, intent: Intent, *, has_history: boo
         return None
     policy_reason = REFUSAL_REASONS[label]
     text = UNCLEAR_TEXT if label == "unclear" else ABSTENTION_TEXT
-    return _specific_refusal(policy_reason, intent) or ChatOutcome(
-        answer=_abstention(text, _safe_followups("unsupported")),
+    specific = _specific_refusal(policy_reason, intent, context=context, focus_solution_index=focus_solution_index)
+    return specific or ChatOutcome(
+        answer=_abstention(
+            text,
+            _safe_followups("unsupported", context=context, focus_solution_index=focus_solution_index),
+        ),
         status="abstained",
         intent="unsupported",
         reason=policy_reason,
     )
 
 
-def _specific_refusal(policy_reason: str, intent: Intent) -> ChatOutcome | None:
+def _specific_refusal(
+    policy_reason: str,
+    intent: Intent,
+    *,
+    context: EvidenceContext | None = None,
+    focus_solution_index: int | None = None,
+) -> ChatOutcome | None:
     """Refusals that tell the DM what to do instead (counterfactuals, cross-iteration why-questions)."""
     if intent == "attribution" and policy_reason == "decision_history_unavailable":
         policy_reason = "cross_iteration_attribution_unavailable"
-    return _attribution_refusal(policy_reason) if policy_reason in _ATTRIBUTION_REFUSALS else None
+    if policy_reason == "attribution_target_missing" or policy_reason in _ATTRIBUTION_REFUSALS:
+        return _attribution_refusal(policy_reason, context=context, focus_solution_index=focus_solution_index)
+    return None
 
 
-def _attribution_refusal(reason: str) -> ChatOutcome:
+def _attribution_refusal(
+    reason: str,
+    *,
+    context: EvidenceContext | None = None,
+    focus_solution_index: int | None = None,
+) -> ChatOutcome:
+    text = (
+        _attribution_target_missing_text(context)
+        if reason == "attribution_target_missing"
+        else _ATTRIBUTION_REFUSALS[reason]
+    )
     return ChatOutcome(
-        answer=_abstention(_ATTRIBUTION_REFUSALS[reason], _safe_followups("attribution")),
+        answer=_abstention(
+            text,
+            _safe_followups("attribution", context=context, focus_solution_index=focus_solution_index),
+        ),
         status="abstained",
         intent="attribution",
         reason=reason,
@@ -1441,14 +1619,18 @@ def _attribution_outcome(message: str, context: EvidenceContext, focus_solution_
         (_COUNTERFACTUAL, "counterfactual_requires_resolve"),
     ):
         if pattern.search(message):
-            return _attribution_refusal(reason)
+            return _attribution_refusal(reason, context=context, focus_solution_index=focus_solution_index)
     if _CROSS_ITERATION.search(message):
         claims = _history_claims(context, focus_solution_index)
         if not claims:
-            return _attribution_refusal("cross_iteration_attribution_unavailable")
+            return _attribution_refusal(
+                "cross_iteration_attribution_unavailable", context=context, focus_solution_index=focus_solution_index
+            )
     else:
         if not attribution_facts(context, "classification"):
-            return _attribution_refusal("base_point_unavailable")
+            return _attribution_refusal(
+                "base_point_unavailable", context=context, focus_solution_index=focus_solution_index
+            )
         solutions = _named_solutions(message)
         index = solutions[0] if solutions else focus_solution_index
         claims = (
@@ -1458,14 +1640,18 @@ def _attribution_outcome(message: str, context: EvidenceContext, focus_solution_
             or _objective_claims(message, context, index, solution_named=bool(solutions))
         )
     if not claims:
-        return _attribution_refusal("attribution_target_missing")
+        return _attribution_refusal(
+            "attribution_target_missing", context=context, focus_solution_index=focus_solution_index
+        )
     cited = list(dict.fromkeys(evidence_id for claim in claims for evidence_id in claim.evidence_ids))
     return ChatOutcome(
         answer=GroundedAnswer(
             answer=" ".join(claim.text for claim in claims),
             claims=claims,
             uncertainty="none",
-            follow_up_questions=_safe_followups("attribution"),
+            follow_up_questions=_safe_followups(
+                "attribution", context=context, focus_solution_index=focus_solution_index, message=message
+            ),
         ),
         status="verified",
         intent="attribution",
@@ -1680,13 +1866,16 @@ def _history_claims(context: EvidenceContext, focus_solution_index: int | None) 
     return claims
 
 
-def _render_fallback(
+def _render_fallback(  # noqa: PLR0913 - keyword-only fallback assembly
     intent: Intent,
     claim_type: ClaimType,
     facts: list[EvidenceFact],
     reason: str,
     *,
     all_facts: Iterable[EvidenceFact] = (),
+    context: EvidenceContext | None = None,
+    focus_solution_index: int | None = None,
+    message: str = "",
 ) -> ChatOutcome:
     """Render a deterministic fallback from preselected evidence facts (``all_facts`` supplies the names)."""
     claim = AnswerClaim(
@@ -1703,7 +1892,9 @@ def _render_fallback(
         answer=rendered_claim,
         claims=[claim.model_copy(update={"text": rendered_claim})],
         uncertainty="insufficient" if is_computed_abstention else "partial",
-        follow_up_questions=_safe_followups(intent),
+        follow_up_questions=_safe_followups(
+            intent, context=context, focus_solution_index=focus_solution_index, message=message
+        ),
     )
     return ChatOutcome(
         answer=answer,
@@ -1790,13 +1981,39 @@ def build_prompt(
     return "\n\n".join(parts)
 
 
+def _display_names_hint(facts: Sequence[EvidenceFact]) -> str:
+    """Hint mapping short problem objective names to plain-English labels when they differ."""
+    labels = human_labels_from(facts)
+    pairs: list[str] = []
+    for fact in facts:
+        if fact.kind != "problem_context" or not isinstance(fact.value.get("objectives"), list):
+            continue
+        for objective in fact.value["objectives"]:
+            if not isinstance(objective, dict) or not isinstance(objective.get("symbol"), str):
+                continue
+            sym = objective["symbol"]
+            raw_name = str(objective.get("name") or sym)
+            human = labels.get(sym, raw_name)
+            if human.casefold() != raw_name.casefold():
+                pairs.append(f"{raw_name} -> {human}")
+    if not pairs:
+        return ""
+    return (
+        "Objective display names (prefer these plain-English names in your prose; you may add the short code in "
+        "parentheses on first mention, e.g. 'city water quality (WQCity)'): " + ", ".join(pairs) + ".\n"
+    )
+
+
 def _prose_instructions(facts: Sequence[EvidenceFact]) -> str:
     kinds = sorted({fact.kind for fact in facts})
     glossary = "\n".join(f"- {kind}: {FACT_GLOSSARY[kind]}" for kind in kinds if kind in FACT_GLOSSARY)
+    display_hint = _display_names_hint(facts)
     return (
-        "Explain the answer to a decision maker who is not an optimization expert. The text of every accepted "
-        "claim is shown verbatim, so write each claim as one or two short, plain-language sentences that use "
-        "objective names, and give at most five claims. Start with the direct answer. "
+        "Write like a clear, helpful decision-support colleague rather than a rigid form. Answer the decision "
+        "maker's question directly in 1 to 3 concise, flowing plain-English sentences (at most five claims), echo "
+        "their framing where natural, and avoid starting every sentence mechanically with 'In solution N,'. "
+        "The text of every accepted claim is shown verbatim.\n"
+        + display_hint
         + ROLE_RULES
         + " A fact or interpretation claim may only contain numbers from the evidence it cites or from the "
         "helper values listed under an evidence id it cites; round them sensibly. An interpretation or guidance "
@@ -1824,6 +2041,17 @@ def _select_prompt_facts(
     )
 
 
+def _history_prompt_facts(context: EvidenceContext, message: str) -> list[EvidenceFact]:
+    experiment_kinds = {"experiment_summary", "iteration"}
+    if re.search(r"\bpreference|aspiration|reference point", message, re.IGNORECASE):
+        experiment_kinds.add("preference_history")
+    elif re.search(r"\bcompar|\bdiffer|\bprevious|\blast|\bearlier", message, re.IGNORECASE):
+        experiment_kinds.update({"history_comparison", "experiment_solution"})
+    else:
+        experiment_kinds.update({"preference_history", "experiment_solution", "history_comparison"})
+    return [fact for fact in context.facts if fact.kind in experiment_kinds]
+
+
 def _solution_prompt_facts(
     context: EvidenceContext,
     *,
@@ -1832,19 +2060,10 @@ def _solution_prompt_facts(
     message: str,
     mode: ExplanationMode,
 ) -> list[EvidenceFact]:
-    global_kinds = {"problem_context"}
-    if intent == "explanation":
-        global_kinds.add("preference")
-
     if intent == "history":
-        experiment_kinds = {"experiment_summary", "iteration"}
-        if re.search(r"\bpreference|aspiration|reference point", message, re.IGNORECASE):
-            experiment_kinds.add("preference_history")
-        elif re.search(r"\bcompar|\bdiffer|\bprevious|\blast|\bearlier", message, re.IGNORECASE):
-            experiment_kinds.update({"history_comparison", "experiment_solution"})
-        else:
-            experiment_kinds.update({"preference_history", "experiment_solution", "history_comparison"})
-        return [fact for fact in context.facts if fact.kind in experiment_kinds]
+        return _history_prompt_facts(context, message)
+
+    global_kinds = {"problem_context", "preference"} if intent == "explanation" else {"problem_context"}
     if intent == "comparison":
         solution_kinds = {"comparison"}
         include_all_solutions = True
@@ -1867,19 +2086,23 @@ def _solution_prompt_facts(
             "active_objective",
             "explanation_availability",
         }
+        if intent == "explanation" and _OVERVIEW_QUESTION.search(message):
+            solution_kinds.add("tradeoff")
         include_all_solutions = False
 
-    selected: list[EvidenceFact] = []
-    for fact in context.facts:
-        if fact.kind in global_kinds:
-            selected.append(fact)
-            continue
-        if fact.kind not in solution_kinds:
-            continue
-        index = fact.source.get("solution_index")
-        if include_all_solutions or focus_solution_index is None or index == focus_solution_index:
-            selected.append(fact)
-    return selected
+    return [
+        fact
+        for fact in context.facts
+        if fact.kind in global_kinds
+        or (
+            fact.kind in solution_kinds
+            and (
+                include_all_solutions
+                or focus_solution_index is None
+                or fact.source.get("solution_index") == focus_solution_index
+            )
+        )
+    ]
 
 
 def _attribution_prompt_facts(
@@ -1983,12 +2206,50 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
 ]
 
 
+def _strip_greeting_prefix(message: str) -> str:
+    """Strip leading greeting filler only when substantial text remains after it."""
+    if match := _GREETING_PREFIX.match(message):
+        rest = message[match.end() :].strip()
+        if rest:
+            return rest
+    return message
+
+
 def classify_intent(message: str) -> Intent:
     """Classify a message into the supported read-only policy categories."""
+    cleaned = _strip_greeting_prefix(message)
     for intent, pattern in _INTENT_PATTERNS:
-        if pattern.search(message):
+        if pattern.search(cleaned):
             return intent
     return "unsupported"
+
+
+def _effective_intent(message: str, history: Sequence[HistoryTurn], context: EvidenceContext) -> Intent:
+    """Resolve intent, inheriting prior-turn topic on short conversational follow-ups."""
+    base = classify_intent(message)
+    if base == "action" or _policy_abstention_reason(message, context) is not None:
+        return base
+    if not history or base not in {"explanation", "unsupported"} or _EXPLICIT_TOPIC.search(message):
+        return base
+    is_short_followup = bool(_FOLLOWUP_PREFIX.search(message) or _FOLLOWUP_DRILLDOWN.search(message)) or (
+        base == "unsupported"
+        and len(message.split()) <= 8  # noqa: PLR2004
+        and (
+            bool(_mentioned_objectives(message, context))
+            or bool(re.search(r"\bsolutions?\s+\d+\b", message, re.IGNORECASE))
+        )
+    )
+    if not is_short_followup:
+        return base
+    for turn in reversed(history):
+        if turn.role != "user":
+            continue
+        prev_text = normalize_query(turn.content, context.facts).text
+        prev_intent = classify_intent(prev_text)
+        if prev_intent in {"calculation", "comparison", "history", "what_if", "explanation"}:
+            return prev_intent
+        break
+    return base
 
 
 def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | None:
@@ -2444,7 +2705,14 @@ def _kept_claims_still_answer(
 PARTIAL_NOTE = "I can answer only part of this question from the evidence I could check."
 
 
-def render_prose_answer(answer: GroundedAnswer, *, intent: Intent) -> GroundedAnswer:
+def render_prose_answer(
+    answer: GroundedAnswer,
+    *,
+    intent: Intent,
+    context: EvidenceContext | None = None,
+    focus_solution_index: int | None = None,
+    message: str = "",
+) -> GroundedAnswer:
     """Show the model's verified sentences verbatim, in order, without its unverified summary.
 
     A partial answer ends with a first-person note, so it does not read as complete (Kim et al. 2024 found
@@ -2457,7 +2725,9 @@ def render_prose_answer(answer: GroundedAnswer, *, intent: Intent) -> GroundedAn
         answer=" ".join(sentences),
         claims=answer.claims,
         uncertainty=answer.uncertainty,
-        follow_up_questions=_safe_followups(intent),
+        follow_up_questions=_safe_followups(
+            intent, context=context, focus_solution_index=focus_solution_index, message=message
+        ),
     )
 
 
@@ -2513,13 +2783,79 @@ def _render_claim(claim: AnswerClaim, facts: list[EvidenceFact], all_facts: Iter
     return text
 
 
-def _safe_followups(intent: Intent) -> list[str]:
+_FOLLOWUP_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("inputs", re.compile(r"\b(?:inputs?|decision\s+variables?|variables?)\b", re.IGNORECASE)),
+    ("active", re.compile(r"\bactive\b", re.IGNORECASE)),
+    (
+        "tradeoff",
+        re.compile(r"\b(?:trade[\s-]?offs?|what\s+(?:happens\s+)?if|improve\s+\w+\s+slightly)\b", re.IGNORECASE),
+    ),
+    ("compare", re.compile(r"\bcompar\w*\b", re.IGNORECASE)),
+    ("values", re.compile(r"\b(?:objective\s+values?|explain\s+solution)\b", re.IGNORECASE)),
+    ("history", re.compile(r"\b(?:preferences?\s+change|previous\s+iteration)\b", re.IGNORECASE)),
+)
+
+
+def _topic_tags(text: str) -> set[str]:
+    return {tag for tag, pattern in _FOLLOWUP_TOPICS if pattern.search(text)}
+
+
+def _safe_followups(
+    intent: Intent,
+    context: EvidenceContext | None = None,
+    focus_solution_index: int | None = None,
+    message: str = "",
+) -> list[str]:
+    sol_num = (focus_solution_index or 0) + 1
+    other_num = 2 if sol_num == 1 else 1
+    label_map = human_labels_from(context.facts) if context is not None else {}
+    active_labels = (
+        [
+            label_map.get(str(fact.value.get("symbol")), str(fact.value.get("symbol")))
+            for fact in context.facts
+            if fact.kind == "active_objective"
+            and (focus_solution_index is None or fact.source.get("solution_index") == focus_solution_index)
+            and fact.value.get("symbol")
+        ]
+        if context is not None
+        else []
+    )
+    labels = list(label_map.values())
+    first_obj = active_labels[0] if active_labels else (labels[0] if labels else "the first objective")
+
     if intent == "attribution":
-        return ["Compare solution 1 and solution 2", "Why is solution 2 different from solution 1?"]
-    if intent == "history":
-        return ["How did my preferences change?", "Compare with the previous iteration"]
-    if intent in {"calculation", "what_if"}:
-        return ["Which trade-off estimates are available?", "Which objectives are active?"]
-    if intent == "comparison":
-        return ["What are the objective values of the selected solution?"]
-    return ["What are the objective values?", "Which objectives are active?"]
+        candidates = [
+            f"Compare solution {sol_num} and solution {other_num}",
+            f"Why is solution {other_num} different from solution {sol_num}?",
+            f"What are the trade-offs for {first_obj}?",
+        ]
+    elif intent == "history":
+        candidates = [
+            "How did my preferences change?",
+            "Compare with the previous iteration",
+            f"What inputs produced solution {sol_num}?",
+        ]
+    elif intent in {"calculation", "what_if"}:
+        candidates = [
+            f"What happens if I improve {first_obj} slightly?",
+            f"Which objectives are active in solution {sol_num}?",
+            f"What inputs produced solution {sol_num}?",
+            f"Compare solution {sol_num} and solution {other_num}",
+        ]
+    elif intent == "comparison":
+        candidates = [
+            f"Why did {first_obj} change in solution {sol_num}?",
+            f"Explain solution {sol_num} in plain language",
+            f"What are the trade-offs for {first_obj}?",
+        ]
+    else:
+        candidates = [
+            f"Explain solution {sol_num} in plain language",
+            f"What are the trade-offs for {first_obj}?",
+            f"What inputs produced solution {sol_num}?",
+            f"Which objectives are active in solution {sol_num}?",
+        ]
+
+    asked_topics = _topic_tags(message)
+    filtered = [chip for chip in candidates if not (_topic_tags(chip) & asked_topics)]
+    return (filtered or candidates)[:3]

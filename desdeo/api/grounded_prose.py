@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from typing import Any, Literal
 
 from desdeo.api.evidence import EvidenceFact
+from desdeo.api.nl_normalize import human_objective_label
 from desdeo.api.typo_correction import correct_typos
 
 ExplanationMode = Literal["template", "prose"]
@@ -252,9 +253,10 @@ def objective_positions(facts: list[EvidenceFact]) -> dict[str, str]:
 def position_contradiction(text: str, cited: list[EvidenceFact], all_facts: list[EvidenceFact]) -> str | None:
     """Reject "close to its ideal" (or worst) wording that contradicts the server-computed position.
 
-    Each sentence is checked against the cited objectives it names (by problem name or symbol).
+    Each sentence is checked against the cited objectives it names (by problem name, human label, or symbol).
     """
     positions = objective_positions(all_facts)
+    objectives = _problem_objectives(all_facts)
     named = [
         (fact, positions[fact.evidence_id])
         for fact in cited
@@ -262,12 +264,20 @@ def position_contradiction(text: str, cited: list[EvidenceFact], all_facts: list
     ]
     for sentence in re.split(r"[.;]", text):
         folded = sentence.casefold()
-        mentioned = [
-            (fact, position)
-            for fact, position in named
-            if (fact.value.get("name") and str(fact.value["name"]).casefold() in folded)
-            or re.search(rf"\b{re.escape(str(fact.value.get('symbol')))}\b", sentence)
-        ]
+        mentioned: list[tuple[EvidenceFact, str]] = []
+        for fact, position in named:
+            sym = str(fact.value.get("symbol") or "")
+            raw_name = str(fact.value.get("name") or objectives.get(sym, {}).get("name") or "")
+            human = human_objective_label(sym, raw_name) if (sym or raw_name) else ""
+            if (
+                (raw_name and raw_name.casefold() in folded)
+                or (
+                    human
+                    and re.search(rf"(?<![A-Za-z0-9_]){re.escape(human)}(?![A-Za-z0-9_])", sentence, re.IGNORECASE)
+                )
+                or (sym and re.search(rf"\b{re.escape(sym)}\b", sentence))
+            ):
+                mentioned.append((fact, position))
         for fact, position in mentioned:
             label = fact.value.get("name") or fact.value.get("symbol")
             if _NEAR_IDEAL.search(sentence) and position != "nearer_ideal":

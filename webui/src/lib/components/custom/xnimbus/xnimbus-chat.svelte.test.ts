@@ -230,60 +230,112 @@ describe('XNimbusChat', () => {
 		});
 	});
 
-	it('shows one sentence first, keeps the partial note, and puts the rest under More detail', async () => {
+	it('shows two prose claims first, keeps the partial note, and puts the rest under More detail', async () => {
 		const fact = (id: string, symbol: string, name: string, value: number) => ({
 			evidence_id: id,
 			kind: 'objective_value',
 			value: { symbol, name, value },
 			source: { solution_index: 0 }
 		});
-		api.chat.mockResolvedValue(
-			ok({
-				answer:
-					'WQCity is 6.25. RFish is 4.04. I can answer only part of this question from the evidence I could check.',
-				claims: [
-					{
-						text: 'WQCity is 6.25.',
-						claim_type: 'objective_value',
-						role: 'fact',
-						evidence_ids: ['f1']
-					},
-					{
-						text: 'RFish is 4.04.',
-						claim_type: 'objective_value',
-						role: 'fact',
-						evidence_ids: ['f3']
+		api.chat
+			.mockResolvedValueOnce(
+				ok({
+					answer:
+						'WQCity is 6.25. RFish is 4.04. CityTax is 3.00. I can answer only part of this question from the evidence I could check.',
+					claims: [
+						{
+							text: 'WQCity is 6.25.',
+							claim_type: 'objective_value',
+							role: 'fact',
+							evidence_ids: ['f1']
+						},
+						{
+							text: 'RFish is 4.04.',
+							claim_type: 'objective_value',
+							role: 'fact',
+							evidence_ids: ['f3']
+						},
+						{
+							text: 'CityTax is 3.00.',
+							claim_type: 'objective_value',
+							role: 'fact',
+							evidence_ids: ['f4']
+						}
+					],
+					evidence: [
+						fact('f1', 'f_1', 'WQCity', 6.2504),
+						fact('f3', 'f_3', 'RFish', 4.0412),
+						fact('f4', 'f_4', 'CityTax', 3.0)
+					],
+					uncertainty: 'partial',
+					follow_up_questions: [],
+					status: 'partial',
+					intent: 'explanation',
+					verified: true,
+					conversation_id: 5,
+					state_id: 42,
+					solution_index: 0,
+					model_profile: null
+				})
+			)
+			.mockResolvedValueOnce(
+				ok({
+					answer: 'Inputs are ready. Extra detail.',
+					claims: [
+						{
+							text: 'Inputs are ready.',
+							claim_type: 'variable_value',
+							role: 'fact',
+							evidence_ids: ['v1']
+						},
+						{
+							text: 'Extra detail.',
+							claim_type: 'variable_value',
+							role: 'fact',
+							evidence_ids: ['v1']
+						}
+					],
+					evidence: [],
+					uncertainty: 'none',
+					follow_up_questions: [],
+					status: 'verified',
+					intent: 'explanation',
+					verified: true,
+					conversation_id: 5,
+					state_id: 42,
+					solution_index: 0,
+					model_profile: null,
+					presentation: {
+						data_table: {
+							title: 'Decision inputs',
+							columns: [
+								{ key: 'input', label: 'Input' },
+								{ key: 'value', label: 'Value', align: 'right' }
+							],
+							rows: [{ input: 'x_1', value: '0.50' }]
+						}
 					}
-				],
-				evidence: [fact('f1', 'f_1', 'WQCity', 6.2504), fact('f3', 'f_3', 'RFish', 4.0412)],
-				uncertainty: 'partial',
-				follow_up_questions: [],
-				status: 'partial',
-				intent: 'explanation',
-				verified: true,
-				conversation_id: 5,
-				state_id: 42,
-				solution_index: 0,
-				model_profile: null
-			})
-		);
+				})
+			);
 		const onSourceSelect = vi.fn();
 		render(XNimbusChat, { problemId: 7, stateId: 42, solutionIndex: 0, onSourceSelect });
 
 		const modelSelect = await screen.findByLabelText('Language model');
 		await fireEvent.change(modelSelect, { target: { value: '' } });
 		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
-			target: { value: 'What are WQCity and RFish?' }
+			target: { value: 'What are WQCity, RFish, and CityTax?' }
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
 
 		expect(await screen.findByText('WQCity is 6.25.')).toBeTruthy();
+		expect(screen.getByText('RFish is 4.04.')).toBeTruthy();
 		expect(
 			screen.getByText('I can answer only part of this question from the evidence I could check.')
 		).toBeTruthy();
 		expect(screen.getByText('More detail (1 sentence)')).toBeTruthy();
-		expect(screen.getByText('RFish is 4.04.').closest('details')).toBeTruthy();
+		expect(screen.getByText('CityTax is 3.00.').closest('details')).toBeTruthy();
 		expect(screen.getByText('WQCity is 6.25.').closest('details')).toBeNull();
+		expect(screen.getByText('RFish is 4.04.').closest('details')).toBeNull();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'WQCity 6.25 · solution 1' }));
 		expect(onSourceSelect).toHaveBeenCalledWith({
@@ -291,6 +343,16 @@ describe('XNimbusChat', () => {
 			symbol: 'f_1',
 			evidenceId: 'f1'
 		});
+
+		// With a data_table attached, only 1 lead claim stays visible and the 2nd moves to More detail.
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'What inputs produced solution 1?' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+		expect(await screen.findByText('Inputs are ready.')).toBeTruthy();
+		expect(screen.getByText('Decision inputs')).toBeTruthy();
+		expect(screen.getByText('Extra detail.').closest('details')).toBeTruthy();
 	});
 
 	it('renders the Draft Move card, local-estimate badge, calculation drawer, and NL alias note', async () => {

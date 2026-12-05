@@ -26,6 +26,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from desdeo.api.evidence import EvidenceFact
+from desdeo.api.nl_normalize import human_objective_label
 
 REAL_WORLD = re.compile(
     r"\b(?:money|profits?|revenues?|pollut\w*|rivers?|water|fish(?:ery|eries|ing)?|weather|rain|factor(?:y|ies)"
@@ -135,12 +136,16 @@ def _objectives(all_facts: Iterable[EvidenceFact]) -> dict[str, dict[str, Any]]:
 
 
 def _mentions(text: str, objectives: dict[str, dict[str, Any]]) -> list[tuple[int, int, str]]:
-    """(start, end, symbol) of every objective named in the text, by problem name or symbol."""
+    """(start, end, symbol) of every objective named in the text, by problem name, human label, or symbol."""
     found = []
     for symbol, objective in objectives.items():
         patterns = [re.escape(symbol)]
-        if isinstance(objective.get("name"), str) and objective["name"]:
-            patterns.append(re.escape(objective["name"]))
+        name = objective.get("name")
+        if isinstance(name, str) and name:
+            patterns.append(re.escape(name))
+            human = human_objective_label(symbol, name)
+            if human and human.casefold() not in {name.casefold(), symbol.casefold()}:
+                patterns.append(re.escape(human))
         for match in re.finditer(rf"(?<![A-Za-z0-9_])(?:{'|'.join(patterns)})(?![A-Za-z0-9_])", text, re.IGNORECASE):
             found.append((match.start(), match.end(), symbol))
     return sorted(found)

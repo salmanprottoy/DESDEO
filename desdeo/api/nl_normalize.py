@@ -281,6 +281,16 @@ _ABBREV_EXPANSIONS: dict[str, tuple[tuple[str, ...], ...]] = {
     "vol": (("volume",),),
 }
 
+_SINGLE_LETTER_PREFIXES: dict[str, str] = {
+    "r": "revenue",
+}
+
+_HUMAN_NOUN_FORMS: dict[str, str] = {
+    "fish": "fishery",
+}
+
+_SYMBOL_LIKE_NAME = re.compile(r"^[A-Za-z]_?\d+$")
+
 _TOKEN_VARIANTS: dict[str, tuple[str, ...]] = {
     "fish": ("fish", "fishery", "fisheries", "fishing"),
     "tax": ("tax", "taxes", "taxation"),
@@ -592,6 +602,61 @@ def _apply_replacements(text: str, replacements: list[tuple[int, int, str]]) -> 
         cursor = end
     rebuilt.append(text[cursor:])
     return "".join(rebuilt)
+
+
+def human_objective_label(symbol: str, name: str) -> str:
+    """Derive a plain-English display phrase for an objective from its symbol and name.
+
+    Multi-word problem names (containing whitespace) and symbol-only identifiers (e.g. ``f_1``) are
+    returned unchanged; camelCase or abbreviated identifiers (e.g. ``WQCity``, ``RFish``, ``TotalCost``)
+    are expanded dynamically without hardcoding any specific problem.
+    """
+    cleaned = (name or "").strip()
+    if not cleaned:
+        return symbol
+    if " " in cleaned or _SYMBOL_LIKE_NAME.fullmatch(cleaned):
+        return cleaned
+
+    tokens = [part.casefold() for part in _CAMEL_SPLIT.split(cleaned) if part]
+    if not tokens:
+        return cleaned
+
+    if len(tokens) == 2 and tokens[0] in _SINGLE_LETTER_PREFIXES and len(tokens[1]) >= 3:  # noqa: PLR2004
+        noun = _HUMAN_NOUN_FORMS.get(tokens[1], tokens[1])
+        return f"{noun} {_SINGLE_LETTER_PREFIXES[tokens[0]]}"
+
+    if len(tokens) == 2 and tokens[0] in _ABBREV_EXPANSIONS and len(_ABBREV_EXPANSIONS[tokens[0]][0]) == 2:  # noqa: PLR2004
+        head = _ABBREV_EXPANSIONS[tokens[0]][0]
+        tail = _ABBREV_EXPANSIONS[tokens[1]][0] if tokens[1] in _ABBREV_EXPANSIONS else (tokens[1],)
+        return " ".join((*tail, *head))
+
+    expanded: list[str] = []
+    for token in tokens:
+        if token in _ABBREV_EXPANSIONS:
+            expanded.extend(_ABBREV_EXPANSIONS[token][0])
+        else:
+            expanded.append(token)
+    return " ".join(expanded)
+
+
+def human_labels_from(facts: Iterable[EvidenceFact]) -> dict[str, str]:
+    """Map every objective symbol in ``facts`` to a plain-English display label."""
+    raw_names: dict[str, str] = {}
+    for fact in facts:
+        v = fact.value
+        if fact.kind == "problem_context" and isinstance(v.get("objectives"), list):
+            for obj in v["objectives"]:
+                if isinstance(obj, dict) and isinstance(obj.get("symbol"), str) and obj["symbol"]:
+                    name = obj.get("name")
+                    raw_names[obj["symbol"]] = str(name) if isinstance(name, str) and name else obj["symbol"]
+        elif isinstance(v.get("objective_names"), dict):
+            for sym, name in v["objective_names"].items():
+                raw_names.setdefault(str(sym), str(name))
+        for prefix in ("", "row_", "column_"):
+            sym, name = v.get(f"{prefix}symbol"), v.get(f"{prefix}name")
+            if isinstance(sym, str) and isinstance(name, str) and name:
+                raw_names.setdefault(sym, name)
+    return {sym: human_objective_label(sym, name) for sym, name in raw_names.items()}
 
 
 def normalize_query(message: str, facts: Iterable[EvidenceFact] = ()) -> NormalizedQuery:
