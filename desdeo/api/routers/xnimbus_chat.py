@@ -459,6 +459,9 @@ def chat(
                     "intent_label": outcome.intent_label,
                     "intent_check_error": outcome.intent_check_error,
                     "intent_check_token_usage": outcome.intent_check_token_usage,
+                    "objective_resolutions": [
+                        r.model_dump(mode="json") for r in outcome.objective_resolutions
+                    ],
                     "use_model": request.use_model,
                     "cloud_consent": request.cloud_consent,
                 },
@@ -480,4 +483,5 @@ def chat(
         state_id=request.state_id,
         solution_index=request.solution_index,
         model_profile=profile,
+        presentation=outcome.presentation,
     )

@@ -1,0 +1,365 @@
+"""Tests for the deterministic KKT step & draft-move advisor (Pillar 2)."""
+
+from pathlib import Path
+
+import pytest
+
+from desdeo.api.evaluation import BenchmarkFile
+from desdeo.api.evidence import EvidenceContext, EvidenceFact
+from desdeo.api.grounded_chat import GroundedChatService
+from desdeo.api.step_advisor import advise_step
+
+_RIVER_CONTEXT = BenchmarkFile.model_validate_json(
+    (Path(__file__).resolve().parents[1] / "datasets" / "xnimbus_chat_benchmark_v6.json").read_text(encoding="utf-8")
+).context
+
+
+def _mixed_context(  # noqa: PLR0913 - test fixture factory
+    *,
+    dirs: tuple[bool, bool, bool] = (True, False, False),
+    currents: tuple[float, float, float] = (5.0, 50.0, 20.0),
+    ideals: tuple[float, float, float] = (10.0, 10.0, 5.0),
+    nadirs: tuple[float, float, float] = (0.0, 100.0, 45.0),
+    active: tuple[str, ...] = ("f_1", "f_2", "f_3"),
+    t12: float = -4.0,
+    t13: float = -2.0,
+    solver_success: bool = True,
+) -> EvidenceContext:
+    """Synthetic mixed max/min + 3-active-objective fixture (Statistician spec §2.3)."""
+    names = {"f_1": "Quality", "f_2": "TotalCost", "f_3": "Latency"}
+    obj_list = [
+        {"symbol": sym, "name": names[sym], "maximize": d, "ideal": hi, "nadir": lo}
+        for sym, d, hi, lo in zip(("f_1", "f_2", "f_3"), dirs, ideals, nadirs, strict=True)
+    ]
+    facts = [
+        EvidenceFact(
+            evidence_id="state-1-problem-context",
+            kind="problem_context",
+            value={"name": "MixedTest", "objectives": obj_list},
+            source={"state_id": 1},
+        ),
+        EvidenceFact(
+            evidence_id="state-1-solution-0-solver-status",
+            kind="solver_status",
+            value={"success": solver_success, "message": "Optimal" if solver_success else "Failed"},
+            source={"state_id": 1, "solution_index": 0},
+        ),
+        EvidenceFact(
+            evidence_id="state-1-solution-0-explanation-availability",
+            kind="explanation_availability",
+            value={"available": len(active) >= 2, "reason": "reliable_local_tradeoffs_available"},
+            source={"state_id": 1, "solution_index": 0},
+        ),
+    ]
+    for sym, cur in zip(("f_1", "f_2", "f_3"), currents, strict=True):
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-1-solution-0-objective-{sym}",
+                kind="objective_value",
+                value={"symbol": sym, "name": names[sym], "value": cur},
+                source={"state_id": 1, "solution_index": 0},
+            )
+        )
+    for sym in active:
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-1-solution-0-active-{sym}",
+                kind="active_objective",
+                value={"symbol": sym, "name": names[sym]},
+                source={"state_id": 1, "solution_index": 0},
+            )
+        )
+    pairs = [
+        ("f_1", "f_2", t12),
+        ("f_2", "f_1", 1.0 / t12 if t12 != 0 else 0.0),
+        ("f_1", "f_3", t13),
+        ("f_3", "f_1", 1.0 / t13 if t13 != 0 else 0.0),
+        ("f_2", "f_3", t13 / t12 if t12 != 0 else 0.0),
+        ("f_3", "f_2", t12 / t13 if t13 != 0 else 0.0),
+    ]
+    for r, c, rate in pairs:
+        if r in active and c in active:
+            facts.append(
+                EvidenceFact(
+                    evidence_id=f"state-1-solution-0-tradeoff-row-{r}-column-{c}",
+                    kind="tradeoff",
+                    value={"row_symbol": r, "column_symbol": c, "value": rate, "local": True},
+                    source={"state_id": 1, "solution_index": 0},
+                )
+            )
+    return EvidenceContext(state_id=1, facts=facts)
+
+
+@pytest.mark.parametrize(
+    ("dirs", "ideals", "nadirs", "expected_delta_j"),
+    [
+        # MAX -> MAX: improve f_1 (+0.2) worsens f_2 (decreases by 0.8 -> -0.8)
+        ((True, True, True), (10.0, 100.0, 45.0), (0.0, 10.0, 5.0), -0.8),
+        # MIN -> MIN: improve f_1 (-0.2) worsens f_2 (increases by 0.8 -> +0.8)
+        ((False, False, False), (0.0, 10.0, 5.0), (10.0, 100.0, 45.0), +0.8),
+        # MAX -> MIN: improve f_1 (+0.2) worsens f_2 (increases by 0.8 -> +0.8)
+        ((True, False, False), (10.0, 10.0, 5.0), (0.0, 100.0, 45.0), +0.8),
+        # MIN -> MAX: improve f_1 (-0.2) worsens f_2 (decreases by 0.8 -> -0.8)
+        ((False, True, True), (0.0, 100.0, 45.0), (10.0, 10.0, 5.0), -0.8),
+    ],
+)
+def test_exact_sign_convention_across_all_four_max_min_pairs(
+    dirs: tuple[bool, bool, bool],
+    ideals: tuple[float, float, float],
+    nadirs: tuple[float, float, float],
+    expected_delta_j: float,
+) -> None:
+    """delta_j = sigma_i * sigma_j * T_ij * delta_i holds for all 4 max/min combinations."""
+    ctx = _mixed_context(dirs=dirs, ideals=ideals, nadirs=nadirs, active=("f_1", "f_2"), t12=-4.0)
+    res = advise_step("If I improve Quality by 0.2, what happens to TotalCost?", ctx, focus_solution_index=0)
+    assert res is not None and res.move is not None
+    proj = res.move.projections[0]
+    assert proj.symbol == "f_2"
+    assert proj.delta == pytest.approx(expected_delta_j, abs=1e-6)
+    assert res.move.locality_tier == "local"
+    # Valid NIMBUS classification: >=1 improve, >=1 impair
+    classes = {c.symbol: c.nimbus_class for c in res.move.classification}
+    assert classes["f_1"] == "Improve until"
+    assert classes["f_2"] == "Impair until"
+    assert classes["f_3"] == "Keep constant at"
+
+
+def test_river_pollution_local_step_and_steep_rate_joint_locality() -> None:
+    """River pollution steep rate (~20.69) triggers joint rho_max locality tiers properly."""
+    # Small step: WQCity +0.01 -> RFish ~ -0.207 (rho_3 = 0.207/7.18 = 2.9% <= 5% -> Tier 1 local)
+    small = advise_step("If I improve WQCity by 0.01, what happens to RFish?", _RIVER_CONTEXT, 0)
+    assert small is not None and small.move is not None
+    assert small.move.locality_tier == "local"
+    assert small.move.projections[0].delta < 0
+
+    # Moderate step: WQCity +0.05 -> RFish ~ -1.03 (rho_3 ~ 14.4% -> Tier 2 rough_local warning)
+    med = advise_step("If I improve WQCity by 0.05, what happens to RFish?", _RIVER_CONTEXT, 0)
+    assert med is not None and med.move is not None
+    assert med.move.locality_tier == "rough_local"
+    assert any("Large step" in w for w in med.move.warnings)
+
+    # Large step inside ideal: WQCity +0.08 -> 6.33 <= 6.34, RFish ~ -1.65 (rho_3 ~ 23% > 20% -> Tier 3 capped)
+    big = advise_step("If I improve WQCity by 0.08, what happens to RFish?", _RIVER_CONTEXT, 0)
+    assert big is not None and big.move is not None
+    assert big.move.locality_tier == "capped_exploratory"
+    assert big.move.requested_target is not None
+    assert abs(big.move.delta) < 0.08
+
+
+def test_three_active_objectives_enforces_ceteris_paribus_and_mutually_exclusive_options() -> None:
+    """With |A|>=3, naming one objective yields mutually exclusive partner options and ceteris paribus note."""
+    ctx = _mixed_context(active=("f_1", "f_2", "f_3"), t12=-4.0, t13=-2.0)
+    res = advise_step("How can I improve Quality by 0.2?", ctx, 0)
+    assert res is not None and res.move is not None
+    assert res.move.mutually_exclusive_options is True
+    assert len(res.move.projections) == 2
+    assert res.move.ceteris_paribus_objectives == ["Latency"]
+    assert any("fixed" in d for d in res.detail_sentences)
+
+
+def test_bound_violations_and_abstentions() -> None:
+    """Exceeding ideal, contradicting direction, inactive objective, and failed solver all abstain safely."""
+    ctx = _mixed_context(active=("f_1", "f_2"))
+
+    # Target beyond ideal (10.0)
+    over_ideal = advise_step("How can I get Quality to 12.0?", ctx, 0)
+    assert over_ideal is not None and over_ideal.move is None
+    assert over_ideal.abstention_reason == "target_exceeds_ideal"
+
+    # Contradictory verb: "improve Quality to 3.0" when current is 5.0 and higher is better
+    contra = advise_step("Improve Quality to 3.0", ctx, 0)
+    assert contra is not None and contra.move is None
+    assert contra.abstention_reason == "contradictory_target_direction"
+
+    # Inactive objective (f_3 not in active)
+    inactive = advise_step("If I improve Latency by 1.0, what happens?", ctx, 0)
+    assert inactive is not None and inactive.move is None
+    assert inactive.abstention_reason == "inactive_or_degenerate_objective"
+
+    # Failed solver
+    failed_ctx = _mixed_context(active=("f_1", "f_2"), solver_success=False)
+    failed = advise_step("If I improve Quality by 0.2, what happens?", failed_ctx, 0)
+    assert failed is not None and failed.move is None
+    assert failed.abstention_reason == "solver_not_optimal"
+
+
+def test_projected_nadir_violation_clamps_nimbus_level() -> None:
+    """When projected partner crosses nadir, NIMBUS uses 'Change freely' with a nadir bound warning."""
+    # f_2 minimized, current 98, nadir 100 -> headroom_worsen = 2; delta_1 = +0.6 gives +2.4 -> 100.4 > 100.
+    ctx = _mixed_context(
+        dirs=(True, False, False),
+        currents=(5.0, 98.0, 20.0),
+        ideals=(10.0, 10.0, 5.0),
+        nadirs=(0.0, 100.0, 45.0),
+        active=("f_1", "f_2"),
+        t12=-4.0,
+    )
+    res = advise_step("If I improve Quality by 0.6, what happens to TotalCost?", ctx, 0)
+    assert res is not None and res.move is not None
+    proj = res.move.projections[0]
+    assert proj.bound_warning is not None
+    assert proj.clamped_level == 100.0
+    partner_cls = next(c for c in res.move.classification if c.symbol == "f_2")
+    assert partner_cls.nimbus_class == "Change freely"
+    assert partner_cls.level is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much does RFish worsen if I improve WQCity by 0.01?",
+        "How much does RFish drop if I increase WQCity by 0.01?",
+        "What if I sacrifice RFish to improve WQCity by 0.01?",
+    ],
+)
+def test_two_clause_queries_preserve_target_sign(question: str) -> None:
+    """A worsening verb in an earlier clause must not flip the sign of 'improve WQCity by 0.01'."""
+    res = advise_step(question, _RIVER_CONTEXT, 0)
+    assert res is not None and res.move is not None
+    assert res.move.target_symbol == "f_1"
+    assert res.move.delta == pytest.approx(0.01, abs=1e-9)
+    assert res.move.projections[0].symbol == "f_3"
+    assert res.move.projections[0].delta < 0
+
+
+def test_mixed_max_min_calculation_step_displays_direction_flip() -> None:
+    """Calculation steps show '(-1) *' and '[max/min direction flip]' when max/min directions differ."""
+    ctx = _mixed_context(dirs=(True, False, False), active=("f_1", "f_2"), t12=-4.0)
+    res = advise_step("If I improve Quality by 0.2, what happens to TotalCost?", ctx, 0)
+    assert res is not None and res.move is not None
+    step0 = res.move.calculation_steps[0]
+    assert "(-1) *" in step0
+    assert "[max/min direction flip]" in step0
+
+
+def test_percentage_delta_abstains_instead_of_treating_as_raw_units() -> None:
+    """Percentage deltas ('by 5%') abstain with percentage_delta_unsupported rather than raw units."""
+    res = advise_step("If I improve WQCity by 5%, what happens to RFish?", _RIVER_CONTEXT, 0)
+    assert res is not None and res.move is None
+    assert res.abstention_reason == "percentage_delta_unsupported"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "If I give up 0.5 of RFish, how much does WQCity improve?",
+        "What if I allow RFish to worsen by 0.5 to help WQCity?",
+    ],
+)
+def test_inverse_sacrifice_budget_phrasings(question: str) -> None:
+    """Prefix-amount and 'allow X to worsen by' phrasings parse and project partner improvement."""
+    res = advise_step(question, _RIVER_CONTEXT, 0)
+    assert res is not None and res.move is not None
+    assert res.move.target_symbol == "f_3"
+    assert res.move.delta == pytest.approx(-0.5, abs=1e-9)
+    assert res.move.projections[0].symbol == "f_1"
+    assert res.move.projections[0].delta > 0
+
+
+def test_three_mention_query_does_not_fail_with_same_objective() -> None:
+    """Naming three objectives ('Between WQCity and WQBorder, if I relax RFish by 0.5') stays valid."""
+    res = advise_step("Between WQCity and WQBorder, if I relax RFish by 0.5, what happens?", _RIVER_CONTEXT, 0)
+    assert res is not None
+    assert res.abstention_reason != "same_objective"
+    assert res.move is not None
+    assert res.move.target_symbol == "f_3"
+
+
+def test_imperative_step_query_runs_end_to_end() -> None:
+    """Direct imperative step query ('Improve WQCity by 0.01') produces a DraftMove through GroundedChatService."""
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "Improve WQCity by 0.01",
+        context=_RIVER_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.presentation is not None
+    assert outcome.presentation.draft_move is not None
+    assert outcome.presentation.draft_move.target_symbol == "f_1"
+
+
+def test_partner_at_nadir_abstains_with_zero_headroom() -> None:
+    """When the only worsening partner is already at its nadir, abstain with partner_at_nadir."""
+    ctx = _mixed_context(
+        dirs=(True, False, False),
+        currents=(5.0, 100.0, 20.0),
+        ideals=(10.0, 10.0, 5.0),
+        nadirs=(0.0, 100.0, 45.0),
+        active=("f_1", "f_2"),
+        t12=-4.0,
+    )
+    res = advise_step("If I improve Quality by 0.2, what happens to TotalCost?", ctx, 0)
+    assert res is not None and res.move is None
+    assert res.abstention_reason == "partner_at_nadir"
+
+
+def test_small_step_uses_adaptive_pair_rounding_and_counter_anchoring_chip() -> None:
+    """Small deltas show distinct formatted endpoints and Chip 3 explores the harmed/alternative partner."""
+    res = advise_step("If I improve WQCity by 0.005, what happens to RFish?", _RIVER_CONTEXT, 0)
+    assert res is not None and res.move is not None
+    # Summary endpoints must be distinct (not collapsed to "6.25 to 6.25").
+    assert "6.25 to 6.25" not in res.summary_text
+    # No "by 0" chips; Chip 3 counter-anchors using RFish rather than WQCity's ideal.
+    assert all("by 0?" not in chip and "by 0 " not in chip for chip in res.follow_up_questions)
+    assert any("RFish" in chip for chip in res.follow_up_questions)
+
+
+def test_target_at_ideal_emits_no_zero_step_chip() -> None:
+    """When target is already at its ideal, abstain cleanly without generating a 'by 0' chip."""
+    ctx = _mixed_context(
+        dirs=(True, False, False),
+        currents=(10.0, 50.0, 20.0),
+        ideals=(10.0, 10.0, 5.0),
+        nadirs=(0.0, 100.0, 45.0),
+        active=("f_1", "f_2"),
+        t12=-4.0,
+    )
+    res = advise_step("How can I get Quality to 10.5?", ctx, 0)
+    assert res is not None and res.move is None
+    assert res.abstention_reason == "target_exceeds_ideal"
+    assert all("by 0" not in chip for chip in res.follow_up_questions)
+
+
+def test_negative_max_objective_emits_direction_note() -> None:
+    """Negative maximized objective (like CityTax) emits signed_objective_direction_note on coordinate verb."""
+    ctx = _mixed_context(
+        dirs=(True, True, True),
+        currents=(-3.3, 4.0, 5.0),
+        ideals=(0.0, 7.5, 10.0),
+        nadirs=(-9.7, 0.3, 0.0),
+        active=("f_1", "f_2"),
+        t12=-1.0,
+    )
+    res = advise_step("If I decrease Quality by 0.1, what happens to TotalCost?", ctx, 0)
+    assert res is not None and res.move is not None
+    assert any("negative and maximized" in w for w in res.move.warnings)
+
+
+def test_natural_language_step_question_end_to_end_with_presentation() -> None:
+    """Casual NL query ('if increase water quality city 0.01 how much fish drop') produces DraftMove."""
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "if increase water quality city 0.01 how much fish drop?",
+        context=_RIVER_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.presentation is not None
+    assert outcome.presentation.draft_move is not None
+    assert outcome.presentation.draft_move.target_symbol == "f_1"
+    assert outcome.presentation.is_local_estimate is True
+    assert len(outcome.presentation.objective_resolutions) >= 1
+    assert outcome.presentation.draft_move.projections[0].symbol == "f_3"
+
+
+def test_exact_what_if_refusal_is_preserved() -> None:
+    """Asking for an 'exact' post-solve value still abstains (v6 wif-03 contract)."""
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "If I set RFish to 7, what exactly would WQCity be?",
+        context=_RIVER_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "abstained"
+    assert outcome.reason == "exact_prediction_unavailable"

@@ -184,7 +184,103 @@ class EvidenceToolRegistry:
         return history or InsufficientEvidence(missing=["decision_history"])
 
 
-def build_evidence_context(
+def _extract_problem_metadata(
+    problem: Problem,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """Collect variable bounds, constraints, and problem_context payload for ``problem``."""
+    variable_meta: dict[str, dict[str, Any]] = {}
+    for variable in getattr(problem, "variables", None) or []:
+        var_symbol = getattr(variable, "symbol", None)
+        if not isinstance(var_symbol, str):
+            continue
+        variable_meta[var_symbol] = {
+            "symbol": var_symbol,
+            "name": getattr(variable, "name", None) or var_symbol,
+            "lowerbound": getattr(variable, "lowerbound", None),
+            "upperbound": getattr(variable, "upperbound", None),
+            "variable_type": str(getattr(variable, "variable_type", "real")),
+        }
+    constraint_meta: list[dict[str, Any]] = []
+    for constraint in getattr(problem, "constraints", None) or []:
+        con_symbol = getattr(constraint, "symbol", None)
+        if not isinstance(con_symbol, str):
+            continue
+        raw_func = getattr(constraint, "func", None)
+        constraint_meta.append(
+            {
+                "symbol": con_symbol,
+                "name": getattr(constraint, "name", None) or con_symbol,
+                "cons_type": str(getattr(constraint, "cons_type", "")),
+                "func": str(raw_func) if raw_func is not None else None,
+            }
+        )
+    problem_context_value: dict[str, Any] = {
+        "name": problem.name,
+        "objectives": [
+            {
+                "symbol": objective.symbol,
+                "name": objective.name,
+                "maximize": objective.maximize,
+                "ideal": objective.ideal,
+                "nadir": objective.nadir,
+                **(
+                    {"func": str(objective.func)}
+                    if getattr(objective, "func", None) is not None
+                    else {}
+                ),
+            }
+            for objective in problem.objectives
+        ],
+    }
+    if variable_meta:
+        problem_context_value["variables"] = list(variable_meta.values())
+    if constraint_meta:
+        problem_context_value["constraints"] = constraint_meta
+    return variable_meta, constraint_meta, problem_context_value
+
+
+def _variable_facts(
+    state_id: int,
+    solution_index: int,
+    optimal_variables: dict[str, Any],
+    variable_meta: dict[str, dict[str, Any]],
+) -> list[EvidenceFact]:
+    """Build variable_value facts with bounds and bound-hit flags for one solution."""
+    facts: list[EvidenceFact] = []
+    source_base = {"state_id": state_id, "solution_index": solution_index}
+    for symbol, value in optimal_variables.items():
+        meta = variable_meta.get(symbol, {})
+        lower = meta.get("lowerbound")
+        upper = meta.get("upperbound")
+        at_bound: str | None = None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(lower, (int, float)) and abs(float(value) - float(lower)) <= 1e-6:  # noqa: PLR2004
+                at_bound = "lower"
+            elif isinstance(upper, (int, float)) and abs(float(value) - float(upper)) <= 1e-6:  # noqa: PLR2004
+                at_bound = "upper"
+        var_fact_value: dict[str, Any] = {
+            "symbol": symbol,
+            "name": meta.get("name", symbol),
+            "value": value,
+        }
+        if isinstance(lower, (int, float)):
+            var_fact_value["lowerbound"] = float(lower)
+        if isinstance(upper, (int, float)):
+            var_fact_value["upperbound"] = float(upper)
+        if at_bound is not None:
+            var_fact_value["at_bound"] = at_bound
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-{state_id}-solution-{solution_index}-variable-{symbol}",
+                kind="variable_value",
+                value=var_fact_value,
+                source={**source_base, "field": f"solver_results.optimal_variables.{symbol}"},
+            )
+        )
+    return facts
+
+
+def build_evidence_context(  # noqa: PLR0913 - public keyword-only context builder
     *,
     state_id: int,
     problem: Problem,
@@ -211,24 +307,13 @@ def build_evidence_context(
     )
     objective_symbols = [objective.symbol for objective in problem.objectives]
     objective_names = {objective.symbol: objective.name for objective in problem.objectives}
+    variable_meta, _, problem_context_value = _extract_problem_metadata(problem)
 
     context.facts.append(
         EvidenceFact(
             evidence_id=f"state-{state_id}-problem-context",
             kind="problem_context",
-            value={
-                "name": problem.name,
-                "objectives": [
-                    {
-                        "symbol": objective.symbol,
-                        "name": objective.name,
-                        "maximize": objective.maximize,
-                        "ideal": objective.ideal,
-                        "nadir": objective.nadir,
-                    }
-                    for objective in problem.objectives
-                ],
-            },
+            value=problem_context_value,
             source={"state_id": state_id, "field": "problem"},
         )
     )
@@ -257,15 +342,7 @@ def build_evidence_context(
                     source={**source_base, "field": f"solver_results.optimal_objectives.{symbol}"},
                 )
             )
-        for symbol, value in result.optimal_variables.items():
-            context.facts.append(
-                EvidenceFact(
-                    evidence_id=f"state-{state_id}-solution-{solution_index}-variable-{symbol}",
-                    kind="variable_value",
-                    value={"symbol": symbol, "value": value},
-                    source={**source_base, "field": f"solver_results.optimal_variables.{symbol}"},
-                )
-            )
+        context.facts.extend(_variable_facts(state_id, solution_index, result.optimal_variables, variable_meta))
         context.facts.append(
             EvidenceFact(
                 evidence_id=f"state-{state_id}-solution-{solution_index}-solver-status",

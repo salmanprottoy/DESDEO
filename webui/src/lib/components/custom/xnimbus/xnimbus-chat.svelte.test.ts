@@ -292,4 +292,301 @@ describe('XNimbusChat', () => {
 			evidenceId: 'f1'
 		});
 	});
+
+	it('renders the Draft Move card, local-estimate badge, calculation drawer, and NL alias note', async () => {
+		api.chat.mockResolvedValue(
+			ok({
+				answer: 'In solution 1, moving WQCity from 6.25 to 6.26 (+0.01) locally corresponds to RFish worsening.',
+				claims: [
+					{
+						text: 'In solution 1, moving WQCity from 6.25 to 6.26 (+0.01) locally corresponds to RFish worsening.',
+						claim_type: 'tradeoff',
+						role: 'interpretation',
+						evidence_ids: ['t1']
+					}
+				],
+				evidence: [],
+				uncertainty: 'none',
+				follow_up_questions: ['What if I improve WQCity by 0.005?', 'What inputs produced solution 1?'],
+				status: 'verified',
+				intent: 'what_if',
+				verified: true,
+				conversation_id: 5,
+				state_id: 42,
+				solution_index: 0,
+				model_profile: null,
+				presentation: {
+					is_local_estimate: true,
+					objective_resolutions: [{ raw: 'water quality city', symbol: 'f_1', name: 'WQCity', confidence: 'high' }],
+					calculation_steps: ['Local step rule: delta(RFish) ~ (-20.69) * (+0.01) = -0.21'],
+					draft_move: {
+						target_symbol: 'f_1',
+						target_name: 'WQCity',
+						target_maximize: true,
+						current_value: 6.25,
+						target_value: 6.26,
+						delta: 0.01,
+						locality_tier: 'local',
+						rho_max: 0.03,
+						projections: [
+							{
+								symbol: 'f_3',
+								name: 'RFish',
+								maximize: true,
+								current: 4.04,
+								delta: -0.21,
+								estimated: 3.83,
+								tradeoff_rate: -20.69,
+								rho: 0.03
+							}
+						],
+						mutually_exclusive_options: false,
+						ceteris_paribus_objectives: [],
+						classification: [
+							{ symbol: 'f_1', name: 'WQCity', nimbus_class: 'Improve until', level: 6.26 },
+							{ symbol: 'f_3', name: 'RFish', nimbus_class: 'Impair until', level: 3.83 }
+						],
+						warnings: [],
+						calculation_steps: ['Local step rule: delta(RFish) ~ (-20.69) * (+0.01) = -0.21'],
+						is_local_estimate: true
+					}
+				}
+			})
+		);
+		render(XNimbusChat, { problemId: 7, stateId: 42, solutionIndex: 0 });
+		const modelSelect = await screen.findByLabelText('Language model');
+		await fireEvent.change(modelSelect, { target: { value: '' } });
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'if increase water quality city 0.01 how much fish drop?' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+		expect(await screen.findByText('Draft move to test')).toBeTruthy();
+		expect(screen.getByText('Local KKT estimate')).toBeTruthy();
+		expect(screen.getByText('Solver-grounded · local estimate')).toBeTruthy();
+		expect(screen.getByText('How this was calculated')).toBeTruthy();
+		expect(screen.getByText(/Matched: "water quality city" → WQCity/)).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'What if I improve WQCity by 0.005?' })).toBeTruthy();
+	});
+
+	it('renders an inline mini-table for decision inputs and shows starter chips before first turn', async () => {
+		api.chat.mockResolvedValue(
+			ok({
+				answer: 'In solution 1, the decision inputs are Mill treatment (x_1) is 0.65.',
+				claims: [],
+				evidence: [],
+				uncertainty: 'none',
+				follow_up_questions: [],
+				status: 'fallback',
+				intent: 'explanation',
+				verified: false,
+				conversation_id: 5,
+				state_id: 42,
+				solution_index: 0,
+				model_profile: null,
+				presentation: {
+					data_table: {
+						title: 'Decision inputs',
+						columns: [
+							{ key: 'input', label: 'Input' },
+							{ key: 'value', label: 'Value', align: 'right' }
+						],
+						rows: [{ input: 'Mill treatment (x_1)', value: '0.65' }]
+					}
+				}
+			})
+		);
+		render(XNimbusChat, { problemId: 7, stateId: 42, solutionIndex: 0 });
+		const modelSelect = await screen.findByLabelText('Language model');
+		await fireEvent.change(modelSelect, { target: { value: '' } });
+
+		const starterChip = await screen.findByRole('button', { name: 'What inputs produced solution 1?' });
+		await fireEvent.click(starterChip);
+
+		expect(await screen.findByText('Decision inputs')).toBeTruthy();
+		expect(screen.getByText('Mill treatment (x_1)')).toBeTruthy();
+		expect(screen.getByText('Direct from DESDEO')).toBeTruthy();
+	});
+
+	it('calibrates local-estimate fallback & clarification badges, renders ceteris paribus and mutually exclusive options, and gates calculation drawer', async () => {
+		api.chat
+			.mockResolvedValueOnce(
+				ok({
+					answer: 'Moving Quality by +0.2 locally corresponds to Option 1 (TotalCost) or Option 2 (Latency).',
+					claims: [],
+					evidence: [],
+					uncertainty: 'none',
+					follow_up_questions: ['Explore Latency?'],
+					status: 'fallback',
+					intent: 'what_if',
+					verified: false,
+					conversation_id: 5,
+					state_id: 42,
+					solution_index: 0,
+					model_profile: null,
+					presentation: {
+						is_local_estimate: true,
+						calculation_steps: ['Local step rule: delta(TotalCost) ~ (-1) * (-4) * (+0.2) = +0.8'],
+						draft_move: {
+							target_symbol: 'f_1',
+							target_name: 'Quality',
+							target_maximize: true,
+							current_value: 5.0,
+							target_value: 5.2,
+							delta: 0.2,
+							locality_tier: 'local',
+							rho_max: 0.02,
+							projections: [
+								{
+									symbol: 'f_2',
+									name: 'TotalCost',
+									maximize: false,
+									current: 50.0,
+									delta: 0.8,
+									estimated: 50.8,
+									tradeoff_rate: -4.0,
+									rho: 0.01
+								},
+								{
+									symbol: 'f_3',
+									name: 'Latency',
+									maximize: false,
+									current: 20.0,
+									delta: 0.4,
+									estimated: 20.4,
+									tradeoff_rate: -2.0,
+									rho: 0.01
+								}
+							],
+							mutually_exclusive_options: true,
+							ceteris_paribus_objectives: ['Latency'],
+							classification: [
+								{ symbol: 'f_1', name: 'Quality', nimbus_class: 'Improve until', level: 5.2 },
+								{ symbol: 'f_2', name: 'TotalCost', nimbus_class: 'Impair until', level: 50.8 }
+							],
+							warnings: [],
+							calculation_steps: ['Local step rule: delta(TotalCost) ~ (-1) * (-4) * (+0.2) = +0.8'],
+							is_local_estimate: true
+						}
+					}
+				})
+			)
+			.mockResolvedValueOnce(
+				ok({
+					answer: 'Did you mean WQCity or WQBorder?',
+					claims: [],
+					evidence: [],
+					uncertainty: 'insufficient',
+					follow_up_questions: ['Ask about WQCity', 'Ask about WQBorder'],
+					status: 'abstained',
+					intent: 'explanation',
+					verified: false,
+					conversation_id: 5,
+					state_id: 42,
+					solution_index: 0,
+					model_profile: null,
+					presentation: {
+						needs_clarification: true,
+						objective_resolutions: []
+					}
+				})
+			)
+			.mockResolvedValueOnce(
+				ok({
+					answer: 'WQCity is 6.25.',
+					claims: [],
+					evidence: [],
+					uncertainty: 'none',
+					follow_up_questions: [],
+					status: 'verified',
+					intent: 'explanation',
+					verified: true,
+					conversation_id: 5,
+					state_id: 42,
+					solution_index: 0,
+					model_profile: null,
+					presentation: {
+						objective_resolutions: [{ raw: 'water quality city', symbol: 'f_1', name: 'WQCity', confidence: 'high' }],
+						calculation_steps: []
+					}
+				})
+			);
+
+		const { rerender } = render(XNimbusChat, { problemId: 7, stateId: 42, solutionIndex: 0 });
+		const modelSelect = await screen.findByLabelText('Language model');
+		await fireEvent.change(modelSelect, { target: { value: '' } });
+
+		// Turn 1: fallback + local estimate + mutually exclusive options + ceteris paribus
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'Improve Quality by 0.2' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+		expect(await screen.findByText('Direct from DESDEO · local estimate')).toBeTruthy();
+		expect(screen.getByText('Option 1:')).toBeTruthy();
+		expect(screen.getByText('Option 2:')).toBeTruthy();
+		expect(screen.getByText(/Assumes Latency stay fixed/)).toBeTruthy();
+		expect(screen.getByText(/Example draft NIMBUS classification \(Option 1: via TotalCost only\)/)).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Explore Latency?' })).toBeTruthy();
+
+		// Switching solution marks Turn 1's Draft Move as stale and hides its follow-up chips.
+		await rerender({ problemId: 7, stateId: 42, solutionIndex: 1 });
+		expect(await screen.findByText(/earlier selection/i)).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Explore Latency?' })).toBeNull();
+
+		// Turn 2: clarification badge
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'What is water quality?' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+		expect(await screen.findByText('Needs clarification')).toBeTruthy();
+
+		// Turn 3: plain lookup with alias resolution & no calculation_steps must NOT say "How this was calculated"
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'What is water quality city?' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+		expect(await screen.findByText('Matched terms & details')).toBeTruthy();
+		expect(screen.queryAllByText('How this was calculated')).toHaveLength(1); // Only Turn 1 has calc steps
+	});
+
+	it('ignores stale in-flight responses after starting a new chat', async () => {
+		let resolvePending!: (val: ReturnType<typeof ok>) => void;
+		api.chat.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolvePending = resolve;
+				})
+		);
+		render(XNimbusChat, { problemId: 7, stateId: 42, solutionIndex: 0 });
+		const modelSelect = await screen.findByLabelText('Language model');
+		await fireEvent.change(modelSelect, { target: { value: '' } });
+
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'Slow question' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+		// Click "New chat" while Turn 1 is still in flight.
+		await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+
+		resolvePending(
+			ok({
+				answer: 'Stale answer that must be discarded.',
+				claims: [],
+				evidence: [],
+				uncertainty: 'none',
+				follow_up_questions: [],
+				status: 'verified',
+				intent: 'explanation',
+				verified: true,
+				conversation_id: 99,
+				state_id: 42,
+				solution_index: 0,
+				model_profile: null
+			})
+		);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.queryByText('Stale answer that must be discarded.')).toBeNull();
+	});
 });

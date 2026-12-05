@@ -115,6 +115,36 @@ def _objective_values(facts: list[EvidenceFact], names: dict[str, str]) -> str:
     return " ".join(f"In {solution}, {_and(parts)}." for solution, parts in by_solution.items())
 
 
+def _variable_values(facts: list[EvidenceFact], names: dict[str, str]) -> str:
+    del names
+    by_solution: dict[str, list[str]] = {}
+    bound_notes: dict[str, list[str]] = {}
+    for fact in facts:
+        solution = _solution(fact)
+        v = fact.value
+        label = str(v.get("name") or v.get("symbol"))
+        symbol = str(v.get("symbol") or label)
+        shown = f"{label} ({symbol})" if label != symbol else label
+        lower, upper = v.get("lowerbound"), v.get("upperbound")
+        bounds = (
+            f" (range {num(lower)} to {num(upper)})"
+            if isinstance(lower, (int, float)) and isinstance(upper, (int, float))
+            else ""
+        )
+        by_solution.setdefault(solution, []).append(f"{shown} is {num(v.get('value'))}{bounds}")
+        if v.get("at_bound") in {"lower", "upper"}:
+            bound_notes.setdefault(solution, []).append(
+                f"{shown} is at its {v['at_bound']} bound ({num(v.get('value'))})"
+            )
+    sentences: list[str] = []
+    for solution, parts in by_solution.items():
+        base = f"In {solution}, the decision inputs are {_and(parts)}."
+        if notes := bound_notes.get(solution):
+            base += f" Note: {_and(notes)}."
+        sentences.append(base)
+    return " ".join(sentences)
+
+
 def _comparison(facts: list[EvidenceFact], names: dict[str, str]) -> str:
     sentences = []
     for fact in facts:
@@ -334,7 +364,7 @@ def _history_comparison(facts: list[EvidenceFact], names: dict[str, str]) -> str
 
 _RENDERERS = {
     "objective_value": _objective_values,
-    "variable_value": _objective_values,
+    "variable_value": _variable_values,
     "comparison": _comparison,
     "problem_context": _problem,
     "preference": _preference,

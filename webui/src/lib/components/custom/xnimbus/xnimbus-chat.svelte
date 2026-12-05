@@ -16,10 +16,73 @@
 	import { glossed } from './glossary';
 
 	type AnswerClaim = components['schemas']['AnswerClaim'];
-	type ChatResponse = components['schemas']['ChatResponse'];
+	type BaseChatResponse = components['schemas']['ChatResponse'];
 	type EvidenceFact = components['schemas']['EvidenceFact'];
 	type ModelProfile = components['schemas']['ModelProfile'];
 
+	interface ObjectiveResolution {
+		raw: string;
+		symbol: string;
+		name: string;
+		confidence: 'high' | 'medium';
+	}
+
+	interface StepMoveClass {
+		symbol: string;
+		name: string;
+		nimbus_class: string;
+		level?: number | null;
+	}
+
+	interface PartnerProjection {
+		symbol: string;
+		name: string;
+		maximize: boolean;
+		current: number;
+		delta: number;
+		estimated: number;
+		tradeoff_rate: number;
+		rho: number;
+		bound_warning?: string | null;
+		clamped_level?: number | null;
+	}
+
+	interface DraftMove {
+		target_symbol: string;
+		target_name: string;
+		target_maximize: boolean;
+		current_value: number;
+		target_value: number;
+		delta: number;
+		requested_target?: number | null;
+		locality_tier: 'local' | 'rough_local' | 'capped_exploratory';
+		rho_max: number;
+		projections: PartnerProjection[];
+		mutually_exclusive_options: boolean;
+		ceteris_paribus_objectives: string[];
+		classification: StepMoveClass[];
+		warnings: string[];
+		calculation_steps: string[];
+		is_local_estimate: boolean;
+	}
+
+	interface DataTableBlock {
+		title: string;
+		columns: { key: string; label: string; align?: 'left' | 'right' }[];
+		rows: Record<string, string>[];
+		footnote?: string | null;
+	}
+
+	interface ChatPresentation {
+		draft_move?: DraftMove | null;
+		data_table?: DataTableBlock | null;
+		calculation_steps?: string[];
+		objective_resolutions?: ObjectiveResolution[];
+		is_local_estimate?: boolean;
+		needs_clarification?: boolean;
+	}
+
+	type ChatResponse = BaseChatResponse & { presentation?: ChatPresentation | null };
 	type ChatStatus = ChatResponse['status'];
 
 	interface Message {
@@ -41,15 +104,45 @@
 		note: string;
 	}
 
-	const STATUS_LABELS: Record<ChatStatus, { text: string; tone: string }> = {
-		verified: { text: 'Every sentence verified against DESDEO evidence', tone: 'text-green-700' },
-		partial: { text: 'Partly answered using verified DESDEO evidence', tone: 'text-amber-700' },
-		abstained: { text: 'The available evidence does not answer this', tone: 'text-gray-600' },
-		rejected: { text: 'The model answer failed verification and was withheld', tone: 'text-red-700' },
-		blocked: { text: 'Use the XNIMBUS controls to change the session', tone: 'text-gray-600' },
-		fallback: { text: 'Computed fallback; model output was unavailable or withheld', tone: 'text-amber-700' },
-		unavailable: { text: 'No model or computed answer is available', tone: 'text-gray-600' }
+	const STATUS_BADGES: Record<ChatStatus, { text: string; tone: string; hint: string }> = {
+		verified: {
+			text: 'Checked against solver data',
+			tone: 'border-teal-200 bg-teal-50 text-teal-800',
+			hint: 'Every sentence was checked against computed DESDEO session data.'
+		},
+		partial: {
+			text: 'Partially answered from current data',
+			tone: 'border-amber-200 bg-amber-50 text-amber-800',
+			hint: 'Answers the part supported by available DESDEO evidence.'
+		},
+		abstained: {
+			text: 'Outside current solution data',
+			tone: 'border-slate-200 bg-slate-100 text-slate-700',
+			hint: 'Current session evidence does not answer this question.'
+		},
+		rejected: {
+			text: 'Withheld — failed data check',
+			tone: 'border-rose-200 bg-rose-50 text-rose-800',
+			hint: 'The draft answer did not pass verification and was withheld.'
+		},
+		blocked: {
+			text: 'Read-only — use XNIMBUS controls',
+			tone: 'border-slate-200 bg-slate-100 text-slate-700',
+			hint: 'This chat cannot edit preferences or run the solver.'
+		},
+		fallback: {
+			text: 'Direct from DESDEO',
+			tone: 'border-sky-200 bg-sky-50 text-sky-800',
+			hint: 'Written directly from computed DESDEO facts without LLM wording.'
+		},
+		unavailable: {
+			text: 'Answer unavailable',
+			tone: 'border-slate-200 bg-slate-100 text-slate-700',
+			hint: 'Neither a model nor a direct DESDEO summary is available.'
+		}
 	};
+
+	const MAX_TABLE_ROWS = 6;
 
 	let { problemId, stateId, solutionIndex, onSourceSelect }: Props = $props();
 	let question = $state('');
@@ -62,7 +155,10 @@
 	let cloudConsent = $state(false);
 	let isLoadingModels = $state(true);
 	let loadingModelLabel = $state<string | null>(null);
+	let expandedTables = $state<Record<number, boolean>>({});
 	let activation = 0;
+	let chatGeneration = 0;
+	let lastProblemId: number | null = null;
 
 	let selectedProfile = $derived(models.find((model) => model.profile_id === selectedProfileId) ?? null);
 	let cloudSelected = $derived(selectedProfile?.deployment === 'cloud');
@@ -73,11 +169,21 @@
 			question.trim().length > 0 &&
 			(!cloudSelected || cloudConsent)
 	);
+	let starterQuestions = $derived([
+		`What are the objective values in solution ${solutionIndex + 1}?`,
+		`What inputs produced solution ${solutionIndex + 1}?`,
+		`Which objectives are active in solution ${solutionIndex + 1}?`
+	]);
 
 	$effect(() => {
-		void problemId;
+		const nextProblemId = problemId;
+		if (lastProblemId !== null && nextProblemId === lastProblemId) return;
+		lastProblemId = nextProblemId;
+		chatGeneration += 1;
 		conversationId = null;
 		messages = [];
+		expandedTables = {};
+		isSending = false;
 	});
 
 	onMount(async () => {
@@ -92,6 +198,32 @@
 			isLoadingModels = false;
 		}
 	});
+
+	function fmtNum(value: number): string {
+		const abs = Math.abs(value);
+		if (abs === 0) return '0';
+		if (abs >= 0.9995) return value.toFixed(2);
+		if (abs >= 0.001) return Number(value.toPrecision(3)).toString();
+		return value.toFixed(6);
+	}
+
+	function fmtSigned(value: number): string {
+		const text = fmtNum(value);
+		return value > 0 ? `+${text}` : text;
+	}
+
+	/** Format two numbers with enough decimals (up to 6) so small steps never collide (e.g. 6.247 -> 6.252). */
+	function fmtPair(first: number, second: number): [string, string] {
+		let a = fmtNum(first);
+		let b = fmtNum(second);
+		if (first === second) return [a, b];
+		for (let digits = 2; digits <= 6; digits += 1) {
+			if (a !== b) break;
+			a = first.toFixed(digits);
+			b = second.toFixed(digits);
+		}
+		return [a, b];
+	}
 
 	function formatValue(value: unknown): string {
 		if (typeof value === 'number') return Number.isInteger(value) ? String(value) : value.toPrecision(6);
@@ -128,7 +260,7 @@
 		return { solutionIndex: index, symbol: value.symbol, evidenceId: fact.evidence_id };
 	}
 
-	/** One sentence first, the rest under "More detail"; any server note (partial answers) stays visible. */
+	/** One sentence first, the rest under the disclosure drawer; any server partial note stays visible. */
 	function answerParts(response: ChatResponse): AnswerParts | null {
 		if (response.claims.length === 0) return null;
 		const shown = response.claims.map((claim) => claim.text.trim()).join(' ');
@@ -139,6 +271,46 @@
 
 	function factsFor(claim: AnswerClaim, response: ChatResponse): EvidenceFact[] {
 		return response.evidence.filter((fact) => claim.evidence_ids.includes(fact.evidence_id));
+	}
+
+	function badgeFor(response: ChatResponse): { text: string; tone: string; hint: string } {
+		if (response.presentation?.needs_clarification) {
+			return {
+				text: 'Needs clarification',
+				tone: 'border-slate-300 bg-slate-100 text-slate-800',
+				hint: 'Multiple objectives matched your wording; choose one to continue.'
+			};
+		}
+		if (
+			response.presentation?.is_local_estimate &&
+			(response.status === 'verified' || response.status === 'fallback' || response.status === 'partial')
+		) {
+			const prefix =
+				response.status === 'fallback'
+					? 'Direct from DESDEO'
+					: response.status === 'partial'
+						? 'Partial answer'
+						: 'Solver-grounded';
+			return {
+				text: `${prefix} · local estimate`,
+				tone:
+					response.status === 'partial'
+						? 'border-amber-200 bg-amber-50 text-amber-800'
+						: 'border-slate-300 bg-slate-100 text-slate-800',
+				hint: 'Computed from verified KKT multipliers; holds locally near this solution.'
+			};
+		}
+		return STATUS_BADGES[response.status];
+	}
+
+	function localityPill(tier: DraftMove['locality_tier']): { text: string; tone: string } {
+		if (tier === 'capped_exploratory') {
+			return { text: 'Capped exploratory step', tone: 'border-amber-300 bg-amber-50 text-amber-900' };
+		}
+		if (tier === 'rough_local') {
+			return { text: 'Rough local estimate', tone: 'border-amber-300 bg-amber-50 text-amber-900' };
+		}
+		return { text: 'Local KKT estimate', tone: 'border-slate-300 bg-slate-100 text-slate-700' };
 	}
 
 	function errorDetail(data: unknown, fallback: string): string {
@@ -152,6 +324,7 @@
 		const message = text.trim();
 		if (!message || stateId === null || isSending || (cloudSelected && !cloudConsent)) return;
 
+		const requestGen = chatGeneration;
 		question = '';
 		error = null;
 		messages = [...messages, { role: 'user', content: message }];
@@ -170,23 +343,28 @@
 					cloud_consent: cloudSelected && cloudConsent
 				}
 			});
+			if (requestGen !== chatGeneration) return;
 			if (apiError || !data) {
 				throw new Error(errorDetail(apiError, `Request failed (${response.status})`));
 			}
-			const chat = data;
+			const chat = data as ChatResponse;
 			conversationId = chat.conversation_id;
 			messages = [...messages, { role: 'assistant', content: chat.answer, response: chat }];
 		} catch (caught) {
+			if (requestGen !== chatGeneration) return;
 			error = caught instanceof Error ? caught.message : 'Unable to send the question.';
 		} finally {
-			isSending = false;
+			if (requestGen === chatGeneration) isSending = false;
 		}
 	}
 
 	function resetConversation() {
+		chatGeneration += 1;
 		conversationId = null;
 		messages = [];
+		expandedTables = {};
 		error = null;
+		isSending = false;
 	}
 
 	async function changeModel(event: Event) {
@@ -255,6 +433,135 @@
 	{/if}
 {/snippet}
 
+{#snippet draftMoveCard(move: DraftMove, isStale: boolean, msgStateId: number, msgSolIdx: number)}
+	{@const pill = localityPill(move.locality_tier)}
+	{@const [goalCur, goalTgt] = fmtPair(move.current_value, move.target_value)}
+	<div class="mt-2 rounded-md border border-slate-300 bg-white p-2.5 text-xs" aria-label="Draft move to test">
+		{#if isStale}
+			<p class="mb-1.5 rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+				From state {msgStateId}, solution {msgSolIdx + 1} (earlier selection)
+			</p>
+		{/if}
+		<div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+			<span class="font-semibold text-slate-800">Draft move to test</span>
+			<span class="rounded-full border px-2 py-0.5 text-[10px] font-medium {pill.tone}">{pill.text}</span>
+		</div>
+		<dl class="mt-2 space-y-1.5">
+			<div>
+				<dt class="text-[11px] font-medium text-slate-500">Your goal</dt>
+				<dd class="tabular-nums text-slate-900">
+					{move.target_name}: {goalCur} → {goalTgt} ({fmtSigned(move.delta)})
+				</dd>
+			</div>
+			<div>
+				<dt class="text-[11px] font-medium text-slate-500">
+					{move.mutually_exclusive_options
+						? 'Estimated local trade-off (mutually exclusive single-partner options)'
+						: 'Estimated local trade-off'}
+				</dt>
+				<dd class="space-y-0.5 tabular-nums text-slate-800">
+					{#each move.projections as proj, projIdx (proj.symbol)}
+						{@const [pCur, pEst] = fmtPair(proj.current, proj.estimated)}
+						<p>
+							{#if move.mutually_exclusive_options}
+								<strong>Option {projIdx + 1}:</strong>{' '}
+							{/if}
+							{proj.name}: {pCur} → ≈{pEst} ({fmtSigned(proj.delta)})
+						</p>
+					{/each}
+				</dd>
+			</div>
+			{#if move.ceteris_paribus_objectives.length > 0}
+				<p class="text-[11px] text-slate-600">
+					Assumes {move.ceteris_paribus_objectives.join(' and ')} stay fixed at their current values.
+				</p>
+			{/if}
+			{#if move.warnings.length > 0}
+				<div class="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+					{#each move.warnings as warn, warnIdx (warnIdx)}
+						<p>{warn}</p>
+					{/each}
+				</div>
+			{/if}
+			{#if move.classification.length > 0}
+				<div>
+					<dt class="text-[11px] font-medium text-slate-500">
+						{move.mutually_exclusive_options && move.projections.length > 0
+							? `Example draft NIMBUS classification (Option 1: via ${move.projections[0].name} only)`
+							: 'Draft NIMBUS classification'}
+					</dt>
+					<dd class="mt-1 flex flex-wrap gap-1">
+						{#each move.classification as entry (entry.symbol)}
+							{@const levelText =
+								entry.level !== null && entry.level !== undefined
+									? entry.symbol === move.target_symbol
+										? goalTgt
+										: fmtNum(entry.level)
+									: null}
+							<span class="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-800">
+								<strong>{entry.name}:</strong>
+								{entry.nimbus_class}{#if levelText !== null}
+									{' '}{levelText}
+								{/if}
+							</span>
+						{/each}
+					</dd>
+				</div>
+			{/if}
+		</dl>
+		<p class="mt-2 border-t border-slate-100 pt-1.5 text-[11px] text-slate-600">
+			This chat is read-only. Adjust these levels in the XNIMBUS panel if they fit your priorities, then click
+			<strong>Iterate</strong> to compute the real solver solution.
+		</p>
+	</div>
+{/snippet}
+
+{#snippet miniTable(table: DataTableBlock, msgIndex: number)}
+	{@const showAll = Boolean(expandedTables[msgIndex])}
+	{@const visibleRows = showAll ? table.rows : table.rows.slice(0, MAX_TABLE_ROWS)}
+	<div class="mt-2 rounded-md border border-slate-200 bg-white p-2 text-xs">
+		<p class="mb-1 text-[11px] font-semibold text-slate-700">{table.title}</p>
+		<div class="overflow-x-auto">
+			<table class="w-full border-collapse text-left">
+				<thead>
+					<tr class="border-b border-slate-200 text-[11px] text-slate-500">
+						{#each table.columns as col (col.key)}
+							<th class="py-1 pr-2 font-medium {col.align === 'right' ? 'text-right' : 'text-left'}">{col.label}</th>
+						{/each}
+					</tr>
+				</thead>
+				<tbody>
+					{#each visibleRows as row, rowIdx (rowIdx)}
+						<tr class="border-b border-slate-100 last:border-0">
+							{#each table.columns as col (col.key)}
+								<td
+									class="py-1 pr-2 text-slate-800 {col.align === 'right'
+										? 'text-right tabular-nums'
+										: 'text-left'}"
+								>
+									{row[col.key] ?? '—'}
+								</td>
+							{/each}
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		{#if table.rows.length > MAX_TABLE_ROWS}
+			<button
+				type="button"
+				class="mt-1 text-[11px] text-blue-700 hover:underline"
+				onclick={() => (expandedTables = { ...expandedTables, [msgIndex]: !showAll })}
+			>
+				{showAll ? 'Show fewer rows' : `Show all ${table.rows.length} rows`}
+			</button>
+		{/if}
+		{#if table.footnote}
+			<p class="mt-1 text-[11px] text-slate-500">{table.footnote}</p>
+		{/if}
+	</div>
+{/snippet}
+
 <section class="rounded-lg border bg-white p-3 shadow-sm" aria-labelledby="xnimbus-chat-title">
 	<div class="mb-2 flex items-center justify-between gap-2">
 		<h2 id="xnimbus-chat-title" class="text-sm font-semibold">Ask about solution {solutionIndex + 1}</h2>
@@ -303,14 +610,29 @@
 		{/if}
 	</div>
 
-	<div class="mb-3 max-h-80 space-y-2 overflow-y-auto" aria-live="polite">
+	<div class="mb-3 max-h-96 space-y-2 overflow-y-auto" aria-live="polite">
 		{#if messages.length === 0}
 			<p class="text-xs text-gray-500">
-				Ask about objective values, comparisons, active objectives, or reliable trade-off evidence.
-				Every displayed sentence is checked against the computed evidence.
+				Ask in plain language about objective values, decision inputs, comparisons, or local trade-off steps.
+				Every answer is checked against computed DESDEO data.
 			</p>
+			{#if stateId !== null}
+				<div class="flex flex-wrap gap-1 pt-1" aria-label="Starter questions">
+					{#each starterQuestions as starter (starter)}
+						<button
+							type="button"
+							class="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-700 hover:bg-slate-100"
+							disabled={isSending || (cloudSelected && !cloudConsent)}
+							onclick={() => void askQuestion(starter)}
+						>
+							{starter}
+						</button>
+					{/each}
+				</div>
+			{/if}
 		{:else}
 			{#each messages as message, index (index)}
+				{@const isLatest = index === messages.length - 1}
 				<div
 					class={message.role === 'user'
 						? 'ml-6 rounded bg-blue-50 p-2 text-sm'
@@ -321,61 +643,118 @@
 					{:else}
 						{@const response = message.response}
 						{@const parts = answerParts(response)}
+						{@const pres = response.presentation}
+						{@const calcSteps = pres?.calculation_steps ?? []}
+						{@const resolutions = pres?.objective_resolutions ?? []}
+						{@const badge = badgeFor(response)}
+						{@const hasCalcSteps = calcSteps.length > 0}
+						{@const hasDrawer =
+							hasCalcSteps ||
+							resolutions.length > 0 ||
+							(parts !== null && parts.details.length > 0) ||
+							(parts === null && response.claims.length > 0)}
+						{@const isStale = response.state_id !== stateId || response.solution_index !== solutionIndex}
+
+						<!-- Chunk 1: Direct takeaway + clickable source chips -->
 						{#if parts}
 							<p>{@render sentence(parts.lead.text)}</p>
 							{@render sources(parts.lead, response)}
 							{#if parts.note}
 								<p class="mt-1 text-xs text-amber-800 italic">{parts.note}</p>
 							{/if}
-							{#if parts.details.length > 0}
-								<details class="mt-1 text-sm">
-									<summary class="cursor-pointer text-xs text-gray-600">
-										More detail ({parts.details.length}
-										{parts.details.length === 1 ? 'sentence' : 'sentences'})
-									</summary>
-									<ul class="mt-1 space-y-1">
-										{#each parts.details as claim, claimIndex (claimIndex)}
-											<li>
-												<p>{@render sentence(claim.text)}</p>
-												{@render sources(claim, response)}
-											</li>
-										{/each}
-									</ul>
-								</details>
-							{/if}
 						{:else}
 							<p>{@render sentence(message.content)}</p>
-							{#if response.claims.length > 0}
-								<details class="mt-1 text-xs">
-									<summary class="cursor-pointer text-gray-600">
+						{/if}
+
+						<!-- Chunk 2: At most ONE primary structured block (Draft Move card OR Mini-Table) -->
+						{#if pres?.draft_move}
+							{@render draftMoveCard(pres.draft_move, isStale, response.state_id, response.solution_index)}
+						{:else if pres?.data_table}
+							{@render miniTable(pres.data_table, index)}
+						{/if}
+
+						<!-- Chunk 3: Calibrated trust badge + unified disclosure drawer -->
+						<div class="mt-2 flex flex-wrap items-center gap-2">
+							<span
+								class="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium {badge.tone}"
+								title={badge.hint}
+							>
+								{badge.text}
+							</span>
+						</div>
+
+						{#if hasDrawer}
+							<details class="mt-1.5 text-xs">
+								<summary class="cursor-pointer text-xs text-gray-600">
+									{#if hasCalcSteps}
+										How this was calculated
+									{:else if parts && parts.details.length > 0}
+										More detail ({parts.details.length}
+										{parts.details.length === 1 ? 'sentence' : 'sentences'})
+									{:else if resolutions.length > 0}
+										Matched terms &amp; details
+									{:else}
 										Evidence ({response.evidence.length}
 										{response.evidence.length === 1 ? 'item' : 'items'})
-									</summary>
-									<ul class="mt-1 space-y-1">
-										{#each response.claims as claim, claimIndex (claimIndex)}
-											<li>
-												<p class="font-medium">{claim.text}</p>
-												{@render sources(claim, response)}
-											</li>
-										{/each}
-									</ul>
-								</details>
-							{/if}
+									{/if}
+								</summary>
+								<div class="mt-1.5 space-y-1.5 border-l-2 border-slate-200 pl-2">
+									{#if calcSteps.length > 0}
+										<ul class="space-y-0.5 text-slate-700">
+											{#each calcSteps as step, stepIdx (stepIdx)}
+												<li class="tabular-nums">{step}</li>
+											{/each}
+										</ul>
+									{/if}
+									{#if parts && parts.details.length > 0}
+										<ul class="space-y-1 text-sm">
+											{#each parts.details as claim, claimIndex (claimIndex)}
+												<li>
+													<p>{@render sentence(claim.text)}</p>
+													{@render sources(claim, response)}
+												</li>
+											{/each}
+										</ul>
+									{:else if !parts && response.claims.length > 0}
+										<ul class="space-y-1">
+											{#each response.claims as claim, claimIndex (claimIndex)}
+												<li>
+													<p class="font-medium">{claim.text}</p>
+													{@render sources(claim, response)}
+												</li>
+											{/each}
+										</ul>
+									{/if}
+									{#if resolutions.length > 0}
+										<p class="text-[11px] text-slate-500">
+											Matched: {resolutions.map((r) => `"${r.raw}" → ${r.name}`).join(', ')}
+										</p>
+									{/if}
+									<p class="text-[11px] text-gray-500">
+										State {response.state_id}, solution {response.solution_index + 1} · status: {response.status}
+										{#if response.model_profile}
+											· {response.model_profile.label}{response.model_profile.deployment === 'cloud'
+												? ' · cloud'
+												: ''}
+										{/if}
+									</p>
+								</div>
+							</details>
+						{:else}
+							<p class="mt-1 text-[11px] text-gray-500">
+								State {response.state_id}, solution {response.solution_index + 1}
+								{#if response.model_profile}
+									· {response.model_profile.label}{response.model_profile.deployment === 'cloud'
+										? ' · cloud'
+										: ''}
+								{/if}
+							</p>
 						{/if}
-						<p class="mt-1 text-xs {STATUS_LABELS[response.status].tone}">
-							{STATUS_LABELS[response.status].text}
-						</p>
-						<p class="text-xs text-gray-500">
-							State {response.state_id}, solution {response.solution_index + 1}
-							{#if response.model_profile}
-								· {response.model_profile.label}{response.model_profile.deployment === 'cloud'
-									? ' · cloud'
-									: ''}
-							{/if}
-						</p>
-						{#if response.follow_up_questions.length > 0}
-							<div class="mt-2 flex flex-wrap gap-1">
-								{#each response.follow_up_questions as followUp, followUpIndex (followUpIndex)}
+
+						<!-- Chunk 4: Context-aware follow-up chips (latest active turn only) -->
+						{#if isLatest && !isStale && response.follow_up_questions.length > 0}
+							<div class="mt-2 flex flex-wrap gap-1" aria-label="Suggested follow-ups">
+								{#each response.follow_up_questions.slice(0, 3) as followUp, followUpIndex (followUpIndex)}
 									<button
 										type="button"
 										class="rounded border px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
@@ -407,7 +786,7 @@
 		<Textarea
 			bind:value={question}
 			disabled={stateId === null || isSending}
-			placeholder={stateId === null ? 'Select an XNIMBUS solution first.' : 'Ask a question...'}
+			placeholder={stateId === null ? 'Select an XNIMBUS solution first.' : 'Ask a question in plain language...'}
 			rows={2}
 			aria-label="Question about the current solution"
 			onkeydown={(event) => {

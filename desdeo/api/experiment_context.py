@@ -4,8 +4,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from desdeo.api.attribution import SCALARIZATION_ORDER, infer_classifications
 from desdeo.api.attribution_history import build_preference_change_facts
-from desdeo.api.evidence import EvidenceFact
+from desdeo.api.evidence import MULTIPLIER_TOL, EvidenceFact
 from desdeo.problem import Problem
 from desdeo.tools import SolverResults
 
@@ -24,7 +25,7 @@ class ExperimentStateSnapshot(BaseModel):
     solver_results: list[SolverResults] = Field(default_factory=list)
 
 
-def build_experiment_facts(
+def build_experiment_facts(  # noqa: PLR0913 - public keyword-only experiment builder
     *,
     problem: Problem,
     session_id: int | None,
@@ -36,6 +37,11 @@ def build_experiment_facts(
     """Build deterministic facts for a complete authorized decision experiment."""
     solution_count = sum(len(snapshot.solver_results) for snapshot in snapshots)
     objective_names = {objective.symbol: objective.name for objective in problem.objectives}
+    variable_names = {
+        variable.symbol: (getattr(variable, "name", None) or variable.symbol)
+        for variable in (getattr(problem, "variables", None) or [])
+        if isinstance(getattr(variable, "symbol", None), str)
+    }
     session_key = str(session_id) if session_id is not None else "none"
     facts = [
         EvidenceFact(
@@ -71,33 +77,71 @@ def build_experiment_facts(
             )
         )
         if snapshot.preference is not None:
+            pref_value: dict[str, Any] = {
+                "state_id": snapshot.state_id,
+                "sequence": snapshot.sequence,
+                "preference": snapshot.preference,
+            }
+            aspirations = (
+                snapshot.preference.get("aspiration_levels")
+                if isinstance(snapshot.preference, dict)
+                else None
+            )
+            if isinstance(aspirations, dict) and snapshot.current_objectives:
+                numeric_asp = {
+                    k: float(v)
+                    for k, v in aspirations.items()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                }
+                if numeric_asp:
+                    inferred = infer_classifications(
+                        problem=problem,
+                        current_objectives=snapshot.current_objectives,
+                        reference_point=numeric_asp,
+                    )
+                    pref_value["inferred_classification"] = {
+                        sym: {"class": code, "level": level}
+                        for sym, (code, level) in inferred.items()
+                    }
             facts.append(
                 EvidenceFact(
                     evidence_id=f"experiment-state-{snapshot.state_id}-preference",
                     kind="preference_history",
-                    value={
-                        "state_id": snapshot.state_id,
-                        "sequence": snapshot.sequence,
-                        "preference": snapshot.preference,
-                    },
+                    value=pref_value,
                     source={"state_id": snapshot.state_id, "field": "state.preferences"},
                 )
             )
         for solution_index, result in enumerate(snapshot.solver_results):
+            raw_mults = (
+                {
+                    k: float(v)
+                    for k, v in result.lagrange_multipliers.items()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                }
+                if isinstance(result.lagrange_multipliers, dict)
+                else {}
+            )
+            sol_value: dict[str, Any] = {
+                "state_id": snapshot.state_id,
+                "sequence": snapshot.sequence,
+                "solution_index": solution_index,
+                "objective_values": result.optimal_objectives,
+                "objective_names": objective_names,
+                "variable_values": result.optimal_variables,
+                "variable_names": variable_names,
+                "success": result.success,
+                "message": result.message,
+            }
+            if 0 <= solution_index < len(SCALARIZATION_ORDER) and snapshot.kind == "xnimbus.solve_candidates":
+                sol_value["scalarization"] = SCALARIZATION_ORDER[solution_index]
+            if raw_mults:
+                sol_value["lagrange_multipliers"] = raw_mults
+                sol_value["has_active_multipliers"] = any(abs(v) > MULTIPLIER_TOL for v in raw_mults.values())
             facts.append(
                 EvidenceFact(
                     evidence_id=f"experiment-state-{snapshot.state_id}-solution-{solution_index}",
                     kind="experiment_solution",
-                    value={
-                        "state_id": snapshot.state_id,
-                        "sequence": snapshot.sequence,
-                        "solution_index": solution_index,
-                        "objective_values": result.optimal_objectives,
-                        "objective_names": objective_names,
-                        "variable_values": result.optimal_variables,
-                        "success": result.success,
-                        "message": result.message,
-                    },
+                    value=sol_value,
                     source={
                         "state_id": snapshot.state_id,
                         "solution_index": solution_index,
@@ -119,12 +163,8 @@ def build_experiment_facts(
                 continue
             facts.append(
                 _comparison_fact(
-                    selected_snapshot=selected_snapshot,
-                    selected_solution_index=selected_solution_index,
-                    selected_result=selected_result,
-                    other_snapshot=snapshot,
-                    other_solution_index=solution_index,
-                    other_result=result,
+                    selected=(selected_snapshot, selected_solution_index, selected_result),
+                    other=(snapshot, solution_index, result),
                     directions=directions,
                     objective_names=objective_names,
                 )
@@ -145,15 +185,13 @@ def _find_solution(
 
 def _comparison_fact(
     *,
-    selected_snapshot: ExperimentStateSnapshot,
-    selected_solution_index: int,
-    selected_result: SolverResults,
-    other_snapshot: ExperimentStateSnapshot,
-    other_solution_index: int,
-    other_result: SolverResults,
+    selected: tuple[ExperimentStateSnapshot, int, SolverResults],
+    other: tuple[ExperimentStateSnapshot, int, SolverResults],
     directions: dict[str, bool],
     objective_names: dict[str, str],
 ) -> EvidenceFact:
+    selected_snapshot, selected_solution_index, selected_result = selected
+    other_snapshot, other_solution_index, other_result = other
     shared = sorted(set(selected_result.optimal_objectives) & set(other_result.optimal_objectives))
     deltas: dict[str, float] = {}
     better: list[str] = []
@@ -172,6 +210,13 @@ def _comparison_fact(
             better.append(symbol)
         else:
             worse.append(symbol)
+    shared_vars = sorted(set(selected_result.optimal_variables) & set(other_result.optimal_variables))
+    var_deltas: dict[str, float] = {}
+    for var_symbol in shared_vars:
+        sel_var = selected_result.optimal_variables[var_symbol]
+        oth_var = other_result.optimal_variables[var_symbol]
+        if isinstance(sel_var, int | float) and isinstance(oth_var, int | float):
+            var_deltas[var_symbol] = round(float(sel_var) - float(oth_var), 12)
     return EvidenceFact(
         evidence_id=(
             f"experiment-selected-{selected_snapshot.state_id}-{selected_solution_index}-"
@@ -186,6 +231,7 @@ def _comparison_fact(
             "other_sequence": other_snapshot.sequence,
             "other_solution_index": other_solution_index,
             "objective_deltas_selected_minus_other": deltas,
+            "variable_deltas_selected_minus_other": var_deltas,
             "selected_better_objectives": better,
             "selected_worse_objectives": worse,
             "equal_objectives": equal,

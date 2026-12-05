@@ -64,6 +64,8 @@ from desdeo.api.intent_check import (
     parse_label,
 )
 from desdeo.api.method_concepts import concept_answer
+from desdeo.api.nl_normalize import ObjectiveResolution, normalize_query
+from desdeo.api.presentation import ChatPresentation, build_presentation
 from desdeo.api.reason_selection import (
     chosen_reasons,
     reason_candidates,
@@ -71,6 +73,7 @@ from desdeo.api.reason_selection import (
     selection_prompt,
     selection_schema,
 )
+from desdeo.api.step_advisor import DraftMove, advise_step
 from desdeo.api.typo_correction import correct_typos
 
 Intent = Literal[
@@ -246,6 +249,10 @@ class ChatOutcome(BaseModel):
     intent_check_error: str | None = None
     """Why the intent check call failed; the message was then answered as usual."""
     intent_check_token_usage: dict[str, Any] = Field(default_factory=dict)
+    objective_resolutions: list[ObjectiveResolution] = Field(default_factory=list)
+    """Natural-language objective phrases resolved to canonical problem objectives (Pillar 0)."""
+    presentation: ChatPresentation | None = None
+    """Optional structured presentation blocks (Draft Move card, mini-table, calculation trace; Pillar 3)."""
 
 
 class ChatRequest(BaseModel):
@@ -276,6 +283,7 @@ class ChatResponse(BaseModel):
     state_id: int
     solution_index: int
     model_profile: ModelProfile | None = None
+    presentation: ChatPresentation | None = None
 
 
 class ModelCatalogResponse(BaseModel):
@@ -334,23 +342,87 @@ class GroundedChatService:
         focus_solution_index: int | None = None,
     ) -> ChatOutcome:
         """Return a server-rendered answer, deterministic fallback, or abstention."""
-        # Route on the typo-corrected text ("trafeoff" -> "tradeoff"), unless the original already triggers a
-        # refusal: a correction may add a route, never remove a refusal.
-        if _policy_abstention_reason(message, context) is None:
-            message, _ = correct_typos(message, context.facts)
-        intent = classify_intent(message)
-        # Phase 2: with model reasons enabled, in prose mode the model may write the reasons, checked by the
-        # attribution rules, with the server's reasons as fallback. Off by default: the v5 Roihu run showed
-        # wrong model-written reasons the verifier then missed (job 3555721).
-        model_writes_reasons = (
-            self._model_reasons and self._mode == "prose" and self._client is not None and profile is not None
+        # Route on the normalized/typo-corrected text ("water quality city" -> "WQCity", "trafeoff" -> "tradeoff"),
+        # unless the original already triggers an action block or policy refusal, or the remaining (non-objective)
+        # text asks about real-world causes (factory/pollution/ecological harm): normalization may add a route,
+        # never remove a block or real-world refusal.
+        objective_resolutions: list[ObjectiveResolution] = []
+        raw_intent = classify_intent(message)
+        has_raw_guard = raw_intent == "action" or _policy_abstention_reason(message, context) is not None
+        if not has_raw_guard:
+            normalized = normalize_query(message, context.facts)
+            is_real_world_why = raw_intent == "attribution" and (
+                bool(REAL_WORLD.search(normalized.text))
+                or bool(
+                    re.search(r"\b(?:die|died|dying|dead|kill\w*|poison\w*|sick\w*|toxic\w*)\b", message, re.IGNORECASE)
+                )
+            )
+            if not is_real_world_why:
+                message = normalized.text
+                objective_resolutions = normalized.resolutions
+                if normalized.ambiguities:
+                    ambiguous = normalized.ambiguities[0]
+                    names_list = ", ".join(f"{name} ({symbol})" for symbol, name in ambiguous.candidates)
+                    chips = [message.replace(ambiguous.raw, name, 1) for _, name in ambiguous.candidates[:3]]
+                    return ChatOutcome(
+                        answer=_abstention(
+                            f'"{ambiguous.raw}" could refer to more than one objective: {names_list}. '
+                            "Which one did you mean?",
+                            chips,
+                        ),
+                        status="abstained",
+                        intent="explanation",
+                        reason="ambiguous_objective_reference",
+                        objective_resolutions=objective_resolutions,
+                        presentation=build_presentation(
+                            cited_evidence_ids=[],
+                            context=context,
+                            objective_resolutions=objective_resolutions,
+                            needs_clarification=True,
+                        ),
+                    )
+                message, _ = correct_typos(message, context.facts)
+        outcome = self._respond_normalized(
+            message,
+            context=context,
+            profile=profile,
+            history=history,
+            focus_solution_index=focus_solution_index,
         )
+        draft_move = outcome.presentation.draft_move if outcome.presentation is not None else None
+        presentation = outcome.presentation or build_presentation(
+            cited_evidence_ids=outcome.cited_evidence_ids,
+            context=context,
+            draft_move=draft_move,
+            objective_resolutions=objective_resolutions,
+            focus_solution_index=focus_solution_index,
+        )
+        if presentation is not None and objective_resolutions and not presentation.objective_resolutions:
+            presentation = presentation.model_copy(update={"objective_resolutions": objective_resolutions})
+        return outcome.model_copy(
+            update={"objective_resolutions": objective_resolutions, "presentation": presentation}
+        )
+
+    def _pre_model_outcome(  # noqa: PLR0913 - internal orchestration helper
+        self,
+        message: str,
+        *,
+        intent: Intent,
+        context: EvidenceContext,
+        profile: ModelProfile | None,
+        focus_solution_index: int | None,
+        model_writes_reasons: bool,
+    ) -> ChatOutcome | None:
         if early := _answer_without_model(
             message, context, intent, focus_solution_index, model_writes_reasons=model_writes_reasons
         ):
             if early.reason == "deterministic_attribution" and self._reason_selection and profile is not None:
                 return self._select_reasons(message, context, profile, focus_solution_index, server=early)
             return early
+        if intent in {"what_if", "calculation", "explanation", "unsupported"} and (
+            step_outcome := _step_advisor_outcome(message, context, focus_solution_index)
+        ):
+            return step_outcome
         if _tradeoffs_unavailable_for(message, context, intent=intent, focus_solution_index=focus_solution_index):
             # XNIMBUS itself reports no reliable trade-offs here, so true but unrelated facts (raw multipliers,
             # problem context) must not be presented as an answer. Decided before, and independent of, the model.
@@ -370,6 +442,33 @@ class GroundedChatService:
             # The model may only cite the raw matrix entry, which cannot explain the panel sentence. The meaning
             # is rendered from the same evidence the panel uses, so no model prose crosses the trusted boundary.
             return interpretation
+        return None
+
+    def _respond_normalized(
+        self,
+        message: str,
+        *,
+        context: EvidenceContext,
+        profile: ModelProfile | None,
+        history: Sequence[HistoryTurn] = (),
+        focus_solution_index: int | None = None,
+    ) -> ChatOutcome:
+        intent = classify_intent(message)
+        # Phase 2: with model reasons enabled, in prose mode the model may write the reasons, checked by the
+        # attribution rules, with the server's reasons as fallback. Off by default: the v5 Roihu run showed
+        # wrong model-written reasons the verifier then missed (job 3555721).
+        model_writes_reasons = (
+            self._model_reasons and self._mode == "prose" and self._client is not None and profile is not None
+        )
+        if pre := self._pre_model_outcome(
+            message,
+            intent=intent,
+            context=context,
+            profile=profile,
+            focus_solution_index=focus_solution_index,
+            model_writes_reasons=model_writes_reasons,
+        ):
+            return pre
         if self._client is None or profile is None:
             return _fallback_outcome(
                 context,
@@ -795,7 +894,11 @@ def _explanation_fallback(
     reason: str,
 ) -> ChatOutcome | None:
     global_rules: list[tuple[str, ClaimType, str]] = [
-        (r"\b(?:ideal|nadir|maximi[sz]e|minimi[sz]e|direction)\b", "problem_context", "problem_context"),
+        (
+            r"\b(?:ideal|nadir|maximi[sz]e|minimi[sz]e|direction|constraints?|formulas?|formulation)\b",
+            "problem_context",
+            "problem_context",
+        ),
         (r"\b(?:preference|aspiration|reference point)\b", "preference", "preference"),
     ]
     for pattern, claim_type, fact_kind in global_rules:
@@ -816,6 +919,7 @@ def _explanation_fallback(
     focused_rules: list[tuple[str, ClaimType, str]] = [
         (r"\bactive\b", "active_objective", "active_objective"),
         (r"\bsolver\b|\bsuccess", "solver_status", "solver_status"),
+        (r"\b(?:inputs?|decision\s+variables?|variables?|x_?\d+)\b", "variable_value", "variable_value"),
     ]
     for pattern, claim_type, fact_kind in focused_rules:
         if re.search(pattern, message, re.IGNORECASE):
@@ -1006,6 +1110,82 @@ def _tradeoff_pair_fact(
     )
 
 
+def _step_advisor_outcome(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None,
+) -> ChatOutcome | None:
+    """Compute a deterministic local KKT step estimate and Draft Move card (Pillar 2)."""
+    result = advise_step(message, context, focus_solution_index)
+    if result is None:
+        return None
+    if result.move is None:
+        if result.abstention_reason == "no_change_needed" and result.cited_evidence_ids:
+            claim = AnswerClaim(
+                text=result.summary_text,
+                claim_type="objective_value",
+                role="fact",
+                evidence_ids=result.cited_evidence_ids,
+            )
+            return ChatOutcome(
+                answer=GroundedAnswer(
+                    answer=result.summary_text,
+                    claims=[claim],
+                    uncertainty="none",
+                    follow_up_questions=result.follow_up_questions,
+                ),
+                status="verified",
+                intent="what_if",
+                reason="step_advisor_no_change",
+                cited_evidence_ids=result.cited_evidence_ids,
+            )
+        return ChatOutcome(
+            answer=_abstention(result.summary_text, result.follow_up_questions),
+            status="abstained",
+            intent="what_if",
+            reason=result.abstention_reason or "step_advisor_unavailable",
+            cited_evidence_ids=result.cited_evidence_ids,
+        )
+
+    move: DraftMove = result.move
+    claims = [
+        AnswerClaim(
+            text=result.summary_text,
+            claim_type="tradeoff",
+            role="interpretation",
+            evidence_ids=move.cited_evidence_ids,
+        ),
+        *(
+            AnswerClaim(
+                text=detail,
+                claim_type="tradeoff",
+                role="interpretation",
+                evidence_ids=move.cited_evidence_ids,
+            )
+            for detail in result.detail_sentences
+        ),
+    ]
+    full_text = " ".join(claim.text for claim in claims)
+    presentation = build_presentation(
+        cited_evidence_ids=move.cited_evidence_ids,
+        context=context,
+        draft_move=move,
+    )
+    return ChatOutcome(
+        answer=GroundedAnswer(
+            answer=full_text,
+            claims=claims,
+            uncertainty="none",
+            follow_up_questions=result.follow_up_questions,
+        ),
+        status="verified",
+        intent="what_if",
+        reason=f"deterministic_step_advisor:{move.locality_tier}",
+        cited_evidence_ids=move.cited_evidence_ids,
+        presentation=presentation,
+    )
+
+
 def _tradeoff_meaning_outcome(
     message: str,
     context: EvidenceContext,
@@ -1082,7 +1262,7 @@ def _render_tradeoff_meaning(fact: EvidenceFact, context: EvidenceContext) -> tu
         f"without {describe(column, column_name)} getting worse. The Tradeoff Rate {rate_text} is the exchange "
         f"rate between them at this exact point: for every unit {row_name} improves, {column_name} worsens by "
         f"about {rate_text} units. XNIMBUS computes it from the solver's Lagrange multipliers as "
-        f"-lambda_{column}/lambda_{row}.",
+        f"-lambda_{row}/lambda_{column}.",
     ]
     if rate > 0:
         step = min(1.0, 10 ** math.floor(math.log10(1 / rate)))
