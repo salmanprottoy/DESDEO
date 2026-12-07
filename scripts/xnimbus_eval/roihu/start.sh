@@ -56,6 +56,8 @@ case "${1:-}" in
         echo "  App:   http://localhost:5173/home"
         echo "  Login: analyst / $(<"$STATE_DIR/app-password")"
         echo "  Stop:  bash scripts/xnimbus_eval/roihu/stop.sh"
+        echo "  Idle:  offloads model after ${IDLE_SLEEP_MINUTES:-10}m, stops GPU job after ${IDLE_TIMEOUT_MINUTES:-15}m"
+        echo "  Logs:  bash scripts/xnimbus_eval/roihu/fetch_logs.sh"
         ;;
     *)
         echo "Usage: start.sh [--sync | --local]" >&2

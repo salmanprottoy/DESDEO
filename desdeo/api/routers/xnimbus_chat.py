@@ -14,12 +14,19 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
+from desdeo.api.chat_logger import (
+    ChatTurnScope,
+    build_error_log_entry,
+    build_turn_log_entry,
+    log_chat_entry,
+)
 from desdeo.api.db import get_session
 from desdeo.api.evidence import EvidenceContext, build_evidence_context
 from desdeo.api.experiment_context import ExperimentStateSnapshot, build_experiment_facts
 from desdeo.api.grounded_chat import (
     MAX_HISTORY_TURNS,
     PROMPT_VERSION,
+    ChatOutcome,
     ChatRequest,
     ChatResponse,
     GroundedChatService,
@@ -304,6 +311,82 @@ def _resident(profile: ModelProfile | None) -> AbstractContextManager[None]:
     return residency.use(profile.model_id)
 
 
+def _elapsed_ms(started: float) -> int:
+    return round((monotonic() - started) * 1000)
+
+
+def _log_chat_http_error(
+    context: SessionContext,
+    *,
+    request: ChatRequest,
+    http_status: int,
+    detail: str,
+    started: float,
+) -> None:
+    scope = ChatTurnScope(
+        conversation_id=request.conversation_id,
+        user_id=context.user.id,
+        session_id=context.user.active_session_id,
+        problem_id=request.problem_id,
+        state_id=request.state_id,
+        solution_index=request.solution_index,
+        use_model=request.use_model,
+        cloud_consent=request.cloud_consent,
+        model_profile_id=request.model_profile_id,
+        explanation_mode=configured_explanation_mode(),
+        total_turn_ms=_elapsed_ms(started),
+    )
+    log_chat_entry(
+        build_error_log_entry(
+            raw_message=request.message,
+            http_status=http_status,
+            error_detail=detail,
+            scope=scope,
+        )
+    )
+
+
+def _build_model_answer_json(
+    request: ChatRequest,
+    *,
+    scope: ChatTurnScope,
+    outcome: ChatOutcome,
+    profile: ModelProfile | None,
+) -> dict[str, object]:
+    presentation = outcome.presentation
+    draft_move = presentation.draft_move if presentation is not None else None
+    return {
+        "attempts": [answer.model_dump(mode="json") for answer in outcome.model_answers],
+        "audit": {
+            "provider": profile.provider if profile is not None else None,
+            "model_id": profile.model_id if profile is not None else None,
+            "prompt_version": PROMPT_VERSION,
+            "explanation_mode": scope.explanation_mode,
+            "decoding_parameters": profile.decoding_parameters if profile is not None else None,
+            "fact_sheet_hash": scope.fact_sheet_hash,
+            "cited_evidence_ids": outcome.cited_evidence_ids,
+            "verifier_reasons": outcome.verifier_reasons,
+            "tool_trace": [],
+            "generation_attempts": outcome.attempts,
+            "latency_ms": outcome.latency_ms,
+            "total_turn_ms": scope.total_turn_ms,
+            "token_usage": outcome.token_usage,
+            "intent_label": outcome.intent_label,
+            "intent_check_error": outcome.intent_check_error,
+            "intent_check_token_usage": outcome.intent_check_token_usage,
+            "normalized_message": outcome.normalized_message,
+            "typo_corrections": [[src, dst] for src, dst in outcome.typo_corrections],
+            "ambiguities": outcome.ambiguities,
+            "objective_resolutions": [r.model_dump(mode="json") for r in outcome.objective_resolutions],
+            "has_draft_move": draft_move is not None,
+            "draft_move_tier": draft_move.locality_tier if draft_move is not None else None,
+            "needs_clarification": presentation.needs_clarification if presentation is not None else False,
+            "use_model": request.use_model,
+            "cloud_consent": request.cloud_consent,
+        },
+    }
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     request: ChatRequest,
@@ -311,6 +394,7 @@ def chat(
     db_session: Annotated[Session, Depends(get_session)],
 ) -> ChatResponse:
     """Answer from the explicitly selected XNIMBUS state and solution."""
+    turn_started = monotonic()
     context = SessionContext(
         user=user,
         db_session=db_session,
@@ -320,7 +404,17 @@ def chat(
     problem_db = context.problem_db
     if problem_db is None or problem_db.id is None or context.user.id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Chat context is incomplete.")
-    _enforce_chat_rate_limit(context.user.id)
+    try:
+        _enforce_chat_rate_limit(context.user.id)
+    except HTTPException as error:
+        _log_chat_http_error(
+            context,
+            request=request,
+            http_status=error.status_code,
+            detail=str(error.detail),
+            started=turn_started,
+        )
+        raise
 
     state_row = db.exec(
         select(StateDB).where(
@@ -354,8 +448,22 @@ def chat(
                 cloud_consent=request.cloud_consent,
             )
         except CloudConsentRequiredError as error:
+            _log_chat_http_error(
+                context,
+                request=request,
+                http_status=status.HTTP_400_BAD_REQUEST,
+                detail=str(error),
+                started=turn_started,
+            )
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
         except UnknownProviderError as error:
+            _log_chat_http_error(
+                context,
+                request=request,
+                http_status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(error),
+                started=turn_started,
+            )
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
     else:
         client, profile = None, None
@@ -425,8 +533,31 @@ def chat(
             )
     except ModelSwitchError as error:
         db.rollback()
+        _log_chat_http_error(
+            context,
+            request=request,
+            http_status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+            started=turn_started,
+        )
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 
+    scope = ChatTurnScope(
+        conversation_id=conversation.id,
+        user_id=context.user.id,
+        session_id=context.user.active_session_id,
+        problem_id=problem_db.id,
+        state_id=request.state_id,
+        solution_index=request.solution_index,
+        history_turns=len(history),
+        use_model=request.use_model,
+        cloud_consent=request.cloud_consent,
+        model_profile_id=profile.profile_id if profile is not None else request.model_profile_id,
+        explanation_mode=explanation_mode,
+        fact_sheet_hash=evidence_hash,
+        evidence_count=len(evidence.facts),
+        total_turn_ms=_elapsed_ms(turn_started),
+    )
     facts_by_id = {fact.evidence_id: fact for fact in evidence.facts}
     cited_evidence = [facts_by_id[evidence_id] for evidence_id in outcome.cited_evidence_ids]
     db.add(
@@ -441,34 +572,11 @@ def chat(
             intent=outcome.intent,
             rejection_reason=outcome.reason,
             model_profile_id=profile.profile_id if profile is not None else None,
-            model_answer_json={
-                "attempts": [answer.model_dump(mode="json") for answer in outcome.model_answers],
-                "audit": {
-                    "provider": profile.provider if profile is not None else None,
-                    "model_id": profile.model_id if profile is not None else None,
-                    "prompt_version": PROMPT_VERSION,
-                    "explanation_mode": explanation_mode,
-                    "decoding_parameters": profile.decoding_parameters if profile is not None else None,
-                    "fact_sheet_hash": evidence_hash,
-                    "cited_evidence_ids": outcome.cited_evidence_ids,
-                    "verifier_reasons": outcome.verifier_reasons,
-                    "tool_trace": [],
-                    "generation_attempts": outcome.attempts,
-                    "latency_ms": outcome.latency_ms,
-                    "token_usage": outcome.token_usage,
-                    "intent_label": outcome.intent_label,
-                    "intent_check_error": outcome.intent_check_error,
-                    "intent_check_token_usage": outcome.intent_check_token_usage,
-                    "objective_resolutions": [
-                        r.model_dump(mode="json") for r in outcome.objective_resolutions
-                    ],
-                    "use_model": request.use_model,
-                    "cloud_consent": request.cloud_consent,
-                },
-            },
+            model_answer_json=_build_model_answer_json(request, scope=scope, outcome=outcome, profile=profile),
         )
     )
     db.commit()
+    log_chat_entry(build_turn_log_entry(raw_message=request.message, outcome=outcome, profile=profile, scope=scope))
 
     return ChatResponse(
         answer=outcome.answer.answer,

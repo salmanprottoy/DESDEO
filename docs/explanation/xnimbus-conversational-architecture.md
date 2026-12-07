@@ -729,3 +729,19 @@ The first MVP is complete when:
 - No chat request can mutate an optimization session.
 - Existing XNIMBUS solving behavior remains unchanged.
 - API, frontend, authorization, and grounding tests pass.
+
+## Chat Turn Logging & Analysis
+
+Every `/method/xnimbus/chat` turn persists full audit metadata in SQLite (`ChatMessage.model_answer_json`) and, when file logging is enabled, appends one structured JSONL record per turn (or HTTP error event) via `desdeo/api/chat_logger.py` plus a concise summary line on the `desdeo.xnimbus.chat` Python logger.
+
+- **Configuration:**
+  - `XNIMBUS_CHAT_LOG_PATH` selects the JSONL destination. By default in API runs it writes to `logs/xnimbus_chat.jsonl` (git-ignored). Under `pytest`, disk logging is disabled automatically unless `XNIMBUS_CHAT_LOG_PATH` is explicitly set; setting it to `off`, `false`, `0`, or `none` also disables file writes.
+  - `XNIMBUS_CHAT_LOG_LEVEL` optionally overrides the `desdeo.xnimbus.chat` Python logger level.
+  - On CSC Roihu (`scripts/xnimbus_eval/roihu/serve_app.sbatch`), logs are written to persistent scratch storage (`$SCRATCH_DIR/xnimbus-chat-logs/chat-$SLURM_JOB_ID.jsonl`) so demo logs survive node teardown.
+- **Recorded diagnostics & privacy:** Each record includes IDs only (`conversation_id`, `user_id`, `session_id`, `problem_id`, `state_id`, `solution_index`), `raw_message`, `normalized_message`, `message_length_bucket`, `typo_corrections`, `objective_resolutions`, `ambiguities`, `intent`, `intent_label`, `status`, `reason`, `verifier_reasons`, `raw_model_answers`, `displayed_answer`, Draft Move locality tier, latency (`latency_ms` and `total_turn_ms`), and token usage. Usernames, passwords, API keys, and bearer tokens are never logged, and credential-like strings in diagnostic/error messages are redacted before writing.
+- **Inspecting logs to improve the chat:** Use `scripts/xnimbus_eval/analyze_chat_logs.py` to summarize live JSONL logs and/or DESDEO SQLite DBs (`chat_messages`), inspect top verifier rejections, fallback hotspots, preprocessing hits, and slow turns, and export candidate regression questions:
+
+```bash
+python scripts/xnimbus_eval/analyze_chat_logs.py --jsonl logs/xnimbus_chat.jsonl
+python scripts/xnimbus_eval/analyze_chat_logs.py --db desdeo/api/test.db --export-cases candidates.json
+```

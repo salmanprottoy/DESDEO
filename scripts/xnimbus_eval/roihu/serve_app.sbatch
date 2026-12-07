@@ -38,6 +38,10 @@ API_PORT=$((UI_PORT + 1))
 VLLM_PORT=$((UI_PORT + 2))  # first model; the others use the following ports
 RUN_DIR=$TMPDIR/xnimbus-app  # node-local: database and DESDEO's generated user list stay private
 PY=$CODE_DIR/.venv/bin/python
+IDLE_SLEEP_MINUTES=${IDLE_SLEEP_MINUTES:-10}
+IDLE_TIMEOUT_MINUTES=${IDLE_TIMEOUT_MINUTES:-15}
+DB_BACKUP_INTERVAL_SECONDS=${DB_BACKUP_INTERVAL_SECONDS:-300}
+CHAT_LOG_DIR=${CHAT_LOG_DIR:-$SCRATCH_DIR/xnimbus-chat-logs}
 
 [[ -s "$PASSWORD_FILE" ]] || { echo "Password file $PASSWORD_FILE is missing; start with demo_start.sh --app" >&2; exit 1; }
 [[ -x "$NODE_DIR/bin/node" && -d "$CODE_DIR/webui/node_modules" ]] \
@@ -45,11 +49,43 @@ PY=$CODE_DIR/.venv/bin/python
 # XNIMBUS explanations need Ipopt's Lagrange multipliers; without it the explanation panel stays empty.
 export PATH=$IPOPT_DIR/bin:$PATH
 ipopt --version >/dev/null 2>&1 || { echo "Ipopt missing at $IPOPT_DIR; run setup_webui.sh" >&2; exit 1; }
-mkdir -p "$RUN_DIR"
-chmod 700 "$RUN_DIR"
+mkdir -p "$RUN_DIR" "$CHAT_LOG_DIR"
+chmod 700 "$RUN_DIR" "$CHAT_LOG_DIR"
+export XNIMBUS_CHAT_LOG_PATH="$CHAT_LOG_DIR/chat-$SLURM_JOB_ID.jsonl"
+DB_BACKUP_PATH="$CHAT_LOG_DIR/desdeo-$SLURM_JOB_ID.db"
 
 pids=()
-cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; wait 2>/dev/null || true; }
+api_pid=""
+webui_pid=""
+cleaned=false
+backup_db() {
+    [[ -f "$RUN_DIR/desdeo.db" ]] || return 0
+    local tmp="${DB_BACKUP_PATH}.tmp"
+    if "$PY" -c "import sqlite3, sys; src=sqlite3.connect(sys.argv[1]); dst=sqlite3.connect(sys.argv[2]); src.backup(dst); dst.close(); src.close()" "$RUN_DIR/desdeo.db" "$tmp" 2>/dev/null; then
+        chmod 600 "$tmp"
+        mv -f "$tmp" "$DB_BACKUP_PATH"
+    else
+        rm -f "$tmp"
+    fi
+}
+cleanup() {
+    [[ "$cleaned" == true ]] && return 0
+    cleaned=true
+    if [[ -n "$webui_pid" ]]; then
+        kill "$webui_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$api_pid" ]]; then
+        kill "$api_pid" 2>/dev/null || true
+        for _ in $(seq 1 5); do
+            kill -0 "$api_pid" 2>/dev/null || break
+            sleep 1
+        done
+    fi
+    backup_db || true
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    wait 2>/dev/null || true
+}
+trap 'exit 0' TERM INT
 trap cleanup EXIT
 wait_for() {  # label url seconds pid [curl args...]
     local label=$1 url=$2 seconds=$3 pid=$4
@@ -121,11 +157,15 @@ export XNIMBUS_LOCAL_SWAP=sleep  # the API wakes the selected model and puts the
 export XNIMBUS_LLM_DEFAULT_PROFILE=local:${names[0]}
 export XNIMBUS_LOCAL_THINKING_CONTROL=chat_template
 export XNIMBUS_LOCAL_TIMEOUT_SECONDS=120
+echo "CHAT LOG $XNIMBUS_CHAT_LOG_PATH"
+echo "DB BACKUP $DB_BACKUP_PATH"
+echo "IDLE POLICY sleep=${IDLE_SLEEP_MINUTES}m shutdown=${IDLE_TIMEOUT_MINUTES}m"
 (cd "$RUN_DIR" && "$PY" -m desdeo.api.db_init_xnimbus >db-init.log 2>&1) || { tail -20 "$RUN_DIR/db-init.log"; exit 1; }
 (cd "$CODE_DIR" && exec "$PY" -m uvicorn desdeo.api.app:app --host 127.0.0.1 --port "$API_PORT") \
     >"$RUN_DIR/api.log" 2>&1 &
-pids+=($!)
-wait_for "DESDEO API" "http://127.0.0.1:$API_PORT/docs" 120 "${pids[-1]}" || { tail -40 "$RUN_DIR/api.log"; exit 1; }
+api_pid=$!
+pids+=("$api_pid")
+wait_for "DESDEO API" "http://127.0.0.1:$API_PORT/docs" 120 "$api_pid" || { tail -40 "$RUN_DIR/api.log"; exit 1; }
 
 # 3. Web UI (Vite dev server, the setup rehearsed locally); it proxies /api to the API above.
 # webui/.env (git-ignored, so not synced) normally sets these: the browser calls /api, which Vite
@@ -133,8 +173,9 @@ wait_for "DESDEO API" "http://127.0.0.1:$API_PORT/docs" 120 "${pids[-1]}" || { t
 export PATH=$NODE_DIR/bin:$PATH API_BASE_URL=http://127.0.0.1:$API_PORT VITE_API_URL=/api
 (cd "$CODE_DIR/webui" && exec npx vite dev --host 0.0.0.0 --port "$UI_PORT" --strictPort) \
     >"$RUN_DIR/webui.log" 2>&1 &
-pids+=($!)
-wait_for "web UI" "http://127.0.0.1:$UI_PORT/" 180 "${pids[-1]}" || { tail -40 "$RUN_DIR/webui.log"; exit 1; }
+webui_pid=$!
+pids+=("$webui_pid")
+wait_for "web UI" "http://127.0.0.1:$UI_PORT/" 180 "$webui_pid" || { tail -40 "$RUN_DIR/webui.log"; exit 1; }
 
 # 4. End to end on the node: log in through the web UI's proxy and get a model answer.
 curl -sf -m 30 -o /dev/null "http://127.0.0.1:$UI_PORT/api/login" \
@@ -158,8 +199,62 @@ vllm_call POST "${first%/v1}/wake_up" >/dev/null || { echo "Default model ${name
 echo "model ${names[0]} loaded on the GPU; the others sleep until selected"
 echo "DEMO READY $(date -Is)"
 
-# Keep the job alive while all three run; if one stops, show why and end the job.
-wait -n "${pids[@]}" || true
-echo "A demo process stopped $(date -Is)" >&2
-tail -20 "$RUN_DIR"/vllm-*.log "$RUN_DIR/api.log" "$RUN_DIR/webui.log" >&2
-exit 1
+# Monitor child processes, snapshot SQLite periodically, offload idle models, and stop the job when idle.
+last_activity_epoch() {
+    local latest=$ready_epoch f mtime
+    for f in "$RUN_DIR/api.log" "$XNIMBUS_CHAT_LOG_PATH"; do
+        if [[ -f "$f" ]]; then
+            mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+            ((mtime > latest)) && latest=$mtime
+        fi
+    done
+    echo "$latest"
+}
+sleep_all_models() {
+    local endpoint root state
+    for endpoint in "${endpoints[@]}"; do
+        root=${endpoint#*=}
+        root=${root%/v1}
+        state=$(vllm_call GET "$root/is_sleeping" 2>/dev/null || true)
+        if [[ "$state" != *true* ]]; then
+            vllm_call POST "$root/sleep?level=1" >/dev/null 2>&1 || true
+        fi
+    done
+}
+
+ready_epoch=$(date +%s)
+last_backup_epoch=$ready_epoch
+slept_for_activity=0
+backup_db || true
+
+while :; do
+    sleep 30
+    for pid in "${pids[@]}"; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "A demo process ($pid) stopped $(date -Is)" >&2
+            tail -20 "$RUN_DIR"/vllm-*.log "$RUN_DIR/api.log" "$RUN_DIR/webui.log" >&2
+            exit 1
+        fi
+    done
+
+    now=$(date +%s)
+    last_act=$(last_activity_epoch)
+    idle_sec=$((now - last_act))
+
+    if ((now - last_backup_epoch >= DB_BACKUP_INTERVAL_SECONDS)) && [[ -f "$RUN_DIR/desdeo.db" ]]; then
+        if backup_db; then
+            last_backup_epoch=$now
+        fi
+    fi
+
+    if ((IDLE_SLEEP_MINUTES > 0 && idle_sec >= IDLE_SLEEP_MINUTES * 60 && slept_for_activity != last_act)); then
+        sleep_all_models
+        slept_for_activity=$last_act
+        echo "IDLE OFFLOAD after ${IDLE_SLEEP_MINUTES}m ($(date -Is)); model weights moved to CPU memory"
+    fi
+
+    if ((IDLE_TIMEOUT_MINUTES > 0 && idle_sec >= IDLE_TIMEOUT_MINUTES * 60)); then
+        echo "IDLE SHUTDOWN after ${IDLE_TIMEOUT_MINUTES}m with no activity ($(date -Is)); backing up DB and releasing GPU"
+        exit 0
+    fi
+done

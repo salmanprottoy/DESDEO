@@ -33,6 +33,8 @@ else
 fi
 QUEUE_TIMEOUT=${QUEUE_TIMEOUT:-1200}
 HOURS=${HOURS:-4}
+IDLE_SLEEP_MINUTES=${IDLE_SLEEP_MINUTES:-10}
+IDLE_TIMEOUT_MINUTES=${IDLE_TIMEOUT_MINUTES:-15}
 HOST=${ROIHU_HOST:-roihu-gpu.csc.fi}  # not $HOST: zsh sets that to this Mac's name
 
 say() { printf '\033[1m[demo]\033[0m %s\n' "$*"; }
@@ -127,12 +129,12 @@ fi
 
 # 4. Submit the server job.
 job=$("${SSH[@]}" "$REMOTE" "cd '$CODE_DIR' && sbatch --parsable --account='$PROJECT' --time=$HOURS:00:00 \
-    --export=ALL,MODEL='$MODEL',MODELS='${MODELS:-}',CODE_DIR='$CODE_DIR' scripts/xnimbus_eval/roihu/$JOB_SCRIPT") \
+    --export=ALL,MODEL='$MODEL',MODELS='${MODELS:-}',CODE_DIR='$CODE_DIR',IDLE_SLEEP_MINUTES='$IDLE_SLEEP_MINUTES',IDLE_TIMEOUT_MINUTES='$IDLE_TIMEOUT_MINUTES' scripts/xnimbus_eval/roihu/$JOB_SCRIPT") \
     || fail "sbatch was refused." "Is the code synced? Run sync_code.sh. Billing units left: ssh $REMOTE csc-projects"
 echo "$job" >"$STATE_DIR/job"
 if [[ $APP == true ]]; then echo "roihu-app" >"$STATE_DIR/mode"; else echo "roihu" >"$STATE_DIR/mode"; fi
 if [[ $APP == true ]]; then
-    say "Submitted job $job (${MODELS:-default three models}, ${HOURS} h)"
+    say "Submitted job $job (${MODELS:-default three models}, ${HOURS} h, idle sleep ${IDLE_SLEEP_MINUTES}m / stop ${IDLE_TIMEOUT_MINUTES}m)"
 else
     say "Submitted job $job (${MODEL%%=*}, ${HOURS} h)"
 fi

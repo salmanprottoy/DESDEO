@@ -162,3 +162,7 @@ scratch/
 # Surrogate models
 surrogatemodels/
 utopia_forest.json
+
+# XNIMBUS chat runtime logs
+logs/
+xnimbus_chat*.jsonl
