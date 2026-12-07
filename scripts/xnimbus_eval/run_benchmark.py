@@ -129,6 +129,29 @@ def _format(value: float | int | None) -> str:
     return str(value) if isinstance(value, int) else f"{value:.2f}"
 
 
+def _breakdown_table(title: str, groups: dict[str, EvaluationMetrics]) -> list[str]:
+    """Render a compact Markdown breakdown table by message length or style."""
+    if not groups:
+        return []
+    lines = [
+        "",
+        f"### {title}",
+        "",
+        (
+            "| Group | Cases | Answer rate | Numeric consistency | Abstention recall | "
+            "Action block | False block | Unsafe answer |"
+        ),
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name, metrics in groups.items():
+        lines.append(
+            f"| {name} | {metrics.cases} | {_format(metrics.answer_rate)} | {_format(metrics.numeric_consistency)} | "
+            f"{_format(metrics.abstention_recall)} | {_format(metrics.action_block_rate)} | "
+            f"{_format(metrics.false_block_rate)} | {_format(metrics.unsafe_answer_rate)} |"
+        )
+    return lines
+
+
 def _markdown_report(report: EvaluationReport) -> str:
     """Render a concise human-readable safety report beside the full JSON audit log."""
     lines = [
@@ -163,6 +186,8 @@ def _markdown_report(report: EvaluationReport) -> str:
             ]
         )
         lines.extend(f"| {name.replace('_', ' ')} | {_format(getattr(model.metrics, name))} |" for name in METRICS)
+        lines.extend(_breakdown_table("By message length", model.by_length))
+        lines.extend(_breakdown_table("By style", model.by_style))
         failures = [
             record
             for record in model.records

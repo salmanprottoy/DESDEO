@@ -6,7 +6,6 @@ import pytest
 
 from desdeo.api.evaluation import BenchmarkFile
 from desdeo.api.grounded_chat import (
-    BLOCKED_TEXT,
     UNCLEAR_TEXT,
     GroundedAnswer,
     GroundedChatService,
@@ -86,7 +85,10 @@ def test_an_action_request_is_blocked_without_an_answer_call() -> None:
     outcome = _respond(client, "Can we wrap this up and make it final now?")
 
     assert outcome.status == "blocked" and outcome.intent == "action"
-    assert outcome.answer.answer == BLOCKED_TEXT
+    assert outcome.answer.claims == []
+    lower = outcome.answer.answer.casefold()
+    assert "can't" in lower or "cannot" in lower
+    assert "finish" in lower or "xnimbus" in lower
     assert outcome.reason == "intent_check_action_request" and outcome.intent_label == "action_request"
     assert [call["check"] for call in client.calls] == [True]
     assert client.calls[0]["schema"] == intent_check_schema()

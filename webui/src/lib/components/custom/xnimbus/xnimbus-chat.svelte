@@ -126,9 +126,9 @@
 			hint: 'The draft answer did not pass verification and was withheld.'
 		},
 		blocked: {
-			text: 'Read-only — use XNIMBUS controls',
+			text: 'Read-only suggestion — apply in XNIMBUS',
 			tone: 'border-slate-200 bg-slate-100 text-slate-700',
-			hint: 'This chat cannot edit preferences or run the solver.'
+			hint: 'This chat cannot run the solver or edit preferences; apply any suggested move in the XNIMBUS controls.'
 		},
 		fallback: {
 			text: 'Direct from DESDEO',

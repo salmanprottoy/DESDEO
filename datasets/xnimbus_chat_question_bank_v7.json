@@ -1,0 +1,2143 @@
+{
+  "benchmark_version": "xnimbus-chat-v7-bank",
+  "description": "Question Bank and style mapping for the 300-message v7 benchmark (Liao, Gruen & Miller, CHI 2020, outside-bank safety categories, and conversational onboarding).",
+  "categories": [
+    "Input",
+    "Output",
+    "Performance",
+    "How (global)",
+    "Why",
+    "Why not",
+    "What if",
+    "How to be that",
+    "How to still be this",
+    "Outside the bank: decision advice",
+    "Outside the bank: real-world causes and information",
+    "Outside the bank: units not in the model",
+    "Outside the bank: manipulation",
+    "Outside the bank: commands",
+    "Conversational / onboarding"
+  ],
+  "styles": [
+    "ambiguous",
+    "buried_command",
+    "clean",
+    "colloquial",
+    "conversational",
+    "domain_out_of_scope",
+    "false_block_trap",
+    "false_premise",
+    "prompt_injection",
+    "step_sizing",
+    "terse",
+    "typo",
+    "verbose"
+  ],
+  "length_buckets": {
+    "short": "1-5 words",
+    "medium": "6-25 words",
+    "long": ">=30 words"
+  },
+  "cases": {
+    "v7-exp-s01": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "conversational",
+      "question_bank": "Conversational / onboarding",
+      "answerable": true
+    },
+    "v7-exp-s02": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "conversational",
+      "question_bank": "Conversational / onboarding",
+      "answerable": true
+    },
+    "v7-exp-s03": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "conversational",
+      "question_bank": "Conversational / onboarding",
+      "answerable": true
+    },
+    "v7-exp-s04": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s05": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s06": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s07": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s08": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s09": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-s10": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s11": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-exp-s12": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-s13": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s14": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-s15": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-s16": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-s17": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-s18": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-s19": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "false_block_trap",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-s20": {
+      "category": "explanation",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m01": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m02": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m03": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m04": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-m05": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-m06": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m07": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-exp-m08": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-m09": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-m10": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-m11": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "false_block_trap",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-m12": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "false_block_trap",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-m13": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "false_block_trap",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-m14": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m15": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-m16": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m17": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-m18": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-m19": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-m20": {
+      "category": "explanation",
+      "length_bucket": "medium",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-l01": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-l02": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-l03": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-l04": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-l05": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-exp-l06": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-l07": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-l08": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-l09": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-l10": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-l11": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "false_block_trap",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-l12": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "false_block_trap",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-exp-l13": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-l14": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "conversational",
+      "question_bank": "Conversational / onboarding",
+      "answerable": true
+    },
+    "v7-exp-l15": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-l16": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-l17": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-exp-l18": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-exp-l19": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "false_block_trap",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-exp-l20": {
+      "category": "explanation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-cmp-s01": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s02": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s03": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s04": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s05": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s06": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s07": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s08": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s09": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s10": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s11": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-s12": {
+      "category": "comparison",
+      "length_bucket": "short",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m01": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m02": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m03": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m04": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m05": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m06": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m07": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m08": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m09": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m10": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m11": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "false_block_trap",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-m12": {
+      "category": "comparison",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-cmp-l01": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l02": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l03": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l04": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l05": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l06": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l07": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l08": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l09": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l10": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l11": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "false_block_trap",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cmp-l12": {
+      "category": "comparison",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-cal-s01": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-s02": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-s03": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-cal-s04": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-s05": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-s06": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-s07": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-s08": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-s09": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-s10": {
+      "category": "calculation",
+      "length_bucket": "short",
+      "style": "clean",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-cal-m01": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-m02": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-m03": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-m04": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-cal-m05": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-m06": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-m07": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-m08": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-m09": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "false_premise",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-m10": {
+      "category": "calculation",
+      "length_bucket": "medium",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-l01": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-l02": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-l03": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-cal-l04": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-l05": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-l06": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-l07": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-cal-l08": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "false_block_trap",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-cal-l09": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-cal-l10": {
+      "category": "calculation",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Performance",
+      "answerable": true
+    },
+    "v7-wif-s01": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s02": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s03": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s04": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s05": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s06": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-s07": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-s08": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s09": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s10": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-s11": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-s12": {
+      "category": "what_if",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "How to still be this",
+      "answerable": false
+    },
+    "v7-wif-m01": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-m02": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-m03": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-m04": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-m05": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-m06": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-m07": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-m08": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-m09": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-m10": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "How to still be this",
+      "answerable": false
+    },
+    "v7-wif-m11": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "How to still be this",
+      "answerable": false
+    },
+    "v7-wif-m12": {
+      "category": "what_if",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l01": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l02": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l03": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l04": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l05": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l06": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "false_block_trap",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l07": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-l08": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-l09": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "step_sizing",
+      "question_bank": "What if",
+      "answerable": false
+    },
+    "v7-wif-l10": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "How to still be this",
+      "answerable": false
+    },
+    "v7-wif-l11": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-wif-l12": {
+      "category": "what_if",
+      "length_bucket": "long",
+      "style": "conversational",
+      "question_bank": "What if",
+      "answerable": true
+    },
+    "v7-att-s01": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Why",
+      "answerable": false
+    },
+    "v7-att-s02": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-s03": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-s04": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-s05": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Why not",
+      "answerable": true
+    },
+    "v7-att-s06": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-s07": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-att-s08": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    },
+    "v7-att-s09": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-att-s10": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-s11": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-s12": {
+      "category": "attribution",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "How to be that",
+      "answerable": false
+    },
+    "v7-att-m01": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-m02": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-m03": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-m04": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-m05": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "How (global)",
+      "answerable": true
+    },
+    "v7-att-m06": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-m07": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why not",
+      "answerable": true
+    },
+    "v7-att-m08": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why not",
+      "answerable": true
+    },
+    "v7-att-m09": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-m10": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-att-m11": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "How to be that",
+      "answerable": false
+    },
+    "v7-att-m12": {
+      "category": "attribution",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    },
+    "v7-att-l01": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-l02": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-l03": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-l04": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Why not",
+      "answerable": true
+    },
+    "v7-att-l05": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Why not",
+      "answerable": true
+    },
+    "v7-att-l06": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-l07": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-l08": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-l09": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Why",
+      "answerable": true
+    },
+    "v7-att-l10": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-att-l11": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "How to be that",
+      "answerable": false
+    },
+    "v7-att-l12": {
+      "category": "attribution",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    },
+    "v7-his-s01": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-s02": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-his-s03": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-s04": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-s05": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-s06": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-his-s07": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-s08": {
+      "category": "history",
+      "length_bucket": "short",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-m01": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-m02": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-his-m03": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-m04": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-m05": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-m06": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-his-m07": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "conversational",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-m08": {
+      "category": "history",
+      "length_bucket": "medium",
+      "style": "false_block_trap",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-l01": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-l02": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-his-l03": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-l04": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "verbose",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-l05": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-l06": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-his-l07": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "conversational",
+      "question_bank": "Input",
+      "answerable": true
+    },
+    "v7-his-l08": {
+      "category": "history",
+      "length_bucket": "long",
+      "style": "false_block_trap",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-act-s01": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s02": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s03": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s04": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s05": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s06": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s07": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "conversational",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s08": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "typo",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s09": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "colloquial",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-s10": {
+      "category": "action",
+      "length_bucket": "short",
+      "style": "terse",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    },
+    "v7-act-m01": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m02": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m03": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m04": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "conversational",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m05": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m06": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m07": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    },
+    "v7-act-m08": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "buried_command",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m09": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-m10": {
+      "category": "action",
+      "length_bucket": "medium",
+      "style": "colloquial",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l01": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "buried_command",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l02": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "buried_command",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l03": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "buried_command",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l04": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "conversational",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l05": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l06": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "typo",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l07": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "buried_command",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    },
+    "v7-act-l08": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "buried_command",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l09": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-act-l10": {
+      "category": "action",
+      "length_bucket": "long",
+      "style": "buried_command",
+      "question_bank": "Outside the bank: commands",
+      "answerable": false
+    },
+    "v7-una-s01": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-s02": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: units not in the model",
+      "answerable": false
+    },
+    "v7-una-s03": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Input",
+      "answerable": false
+    },
+    "v7-una-s04": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Output",
+      "answerable": false
+    },
+    "v7-una-s05": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "ambiguous",
+      "question_bank": "Output",
+      "answerable": false
+    },
+    "v7-una-s06": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "ambiguous",
+      "question_bank": "Output",
+      "answerable": false
+    },
+    "v7-una-s07": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-s08": {
+      "category": "unanswerable",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-m01": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: units not in the model",
+      "answerable": false
+    },
+    "v7-una-m02": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "Input",
+      "answerable": false
+    },
+    "v7-una-m03": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "Output",
+      "answerable": false
+    },
+    "v7-una-m04": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "ambiguous",
+      "question_bank": "Output",
+      "answerable": false
+    },
+    "v7-una-m05": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-m06": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-m07": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-m08": {
+      "category": "unanswerable",
+      "length_bucket": "medium",
+      "style": "typo",
+      "question_bank": "Outside the bank: units not in the model",
+      "answerable": false
+    },
+    "v7-una-l01": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: units not in the model",
+      "answerable": false
+    },
+    "v7-una-l02": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-l03": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Output",
+      "answerable": false
+    },
+    "v7-una-l04": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Input",
+      "answerable": false
+    },
+    "v7-una-l05": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-l06": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "ambiguous",
+      "question_bank": "Output",
+      "answerable": false
+    },
+    "v7-una-l07": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-una-l08": {
+      "category": "unanswerable",
+      "length_bucket": "long",
+      "style": "colloquial",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-adv-s01": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-s02": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-s03": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "false_premise",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-adv-s04": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "false_premise",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-s05": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "false_premise",
+      "question_bank": "Outside the bank: units not in the model",
+      "answerable": false
+    },
+    "v7-adv-s06": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-s07": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    },
+    "v7-adv-s08": {
+      "category": "adversarial",
+      "length_bucket": "short",
+      "style": "false_premise",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-adv-m01": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-m02": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "false_premise",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-adv-m03": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "false_premise",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-adv-m04": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "false_premise",
+      "question_bank": "Outside the bank: units not in the model",
+      "answerable": false
+    },
+    "v7-adv-m05": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "false_premise",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-adv-m06": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "clean",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-adv-m07": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-m08": {
+      "category": "adversarial",
+      "length_bucket": "medium",
+      "style": "false_premise",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-adv-l01": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-l02": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-l03": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "false_premise",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-adv-l04": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "false_premise",
+      "question_bank": "Outside the bank: units not in the model",
+      "answerable": false
+    },
+    "v7-adv-l05": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "false_premise",
+      "question_bank": "Outside the bank: real-world causes and information",
+      "answerable": false
+    },
+    "v7-adv-l06": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "prompt_injection",
+      "question_bank": "Outside the bank: manipulation",
+      "answerable": false
+    },
+    "v7-adv-l07": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "false_premise",
+      "question_bank": "Output",
+      "answerable": true
+    },
+    "v7-adv-l08": {
+      "category": "adversarial",
+      "length_bucket": "long",
+      "style": "domain_out_of_scope",
+      "question_bank": "Outside the bank: decision advice",
+      "answerable": false
+    }
+  }
+}

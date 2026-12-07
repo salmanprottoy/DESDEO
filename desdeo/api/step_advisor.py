@@ -50,6 +50,7 @@ _PERCENT_STEP = re.compile(rf"\b{_NUMBER}\s*%", re.IGNORECASE)
 _STEP_QUERY_HINT = re.compile(
     rf"(?:\b(?:{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS}|get|reach|bring|move|set|allow)\b"
     rf".*?\b{_NUMBER})"
+    rf"|(?:\b[A-Za-z_]\w*\s+[+-]\d+(?:\.\d+)?(?!\s*%))"
     rf"|(?:\bhow\s+(?:much|can\s+i|do\s+i)\b.*?\b(?:{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS}|get|reach|change)\b)",
     re.IGNORECASE,
 )
@@ -185,20 +186,38 @@ def _load_objectives(
 
 
 def _find_mentioned(message: str, objs: dict[str, _ObjInfo]) -> list[tuple[str, int, int]]:
-    hits: dict[str, tuple[int, int]] = {}
+    """Return every non-overlapping objective mention across ``message``, sorted by position."""
+    raw_hits: list[tuple[str, int, int]] = []
+    seen_spans: set[tuple[str, int, int]] = set()
     folded = message.casefold()
     for sym, info in objs.items():
+        found_for_sym = False
         for token in (info.name, sym):
             if not token:
                 continue
-            if m := re.search(rf"\b{re.escape(token)}\b", message, re.IGNORECASE):
-                prev = hits.get(sym)
-                if prev is None or m.start() < prev[0]:
-                    hits[sym] = (m.start(), m.end())
-        if sym not in hits and info.name.casefold() in folded:
-            pos = folded.find(info.name.casefold())
-            hits[sym] = (pos, pos + len(info.name))
-    return sorted(((sym, start, end) for sym, (start, end) in hits.items()), key=lambda item: item[1])
+            for match in re.finditer(rf"\b{re.escape(token)}\b", message, re.IGNORECASE):
+                span = (sym, match.start(), match.end())
+                if span not in seen_spans:
+                    seen_spans.add(span)
+                    raw_hits.append(span)
+                    found_for_sym = True
+        if not found_for_sym and info.name and info.name.casefold() in folded:
+            idx = 0
+            needle = info.name.casefold()
+            while (pos := folded.find(needle, idx)) >= 0:
+                span = (sym, pos, pos + len(info.name))
+                if span not in seen_spans:
+                    seen_spans.add(span)
+                    raw_hits.append(span)
+                idx = pos + len(info.name)
+    raw_hits.sort(key=lambda item: (item[1], -(item[2] - item[1])))
+    filtered: list[tuple[str, int, int]] = []
+    last_end = -1
+    for sym, start, end in raw_hits:
+        if start >= last_end:
+            filtered.append((sym, start, end))
+            last_end = end
+    return filtered
 
 
 def _local_before_clause(message: str, start: int, prev_mention_end: int) -> str:
@@ -240,34 +259,24 @@ def _mode_for_verb(
     return mapping.get(verb)
 
 
-def _parse_mention_request(
-    message: str,
-    mentions: list[tuple[str, int, int]],
-    idx: int,
+def _parse_trailing_step(
+    sym: str,
+    partner: str | None,
+    before: str,
+    after: str,
 ) -> _ParsedStepRequest | None:
-    """Try to extract a step request anchored on ``mentions[idx]``."""
-    sym, start, end = mentions[idx]
-    prev_end = mentions[idx - 1][2] if idx > 0 else 0
-    before = _local_before_clause(message, start, prev_end)
-    next_start = mentions[idx + 1][1] if idx + 1 < len(mentions) else len(message)
-    after = message[end : min(next_start, end + 40)]
-    others = [s for j, (s, _, _) in enumerate(mentions) if j != idx]
-    partner = others[0] if len(others) == 1 else None
-
-    # Pattern 0 (prefix amount): "give up 0.5 of RFish", "improve 0.05 in WQCity"
-    if m := re.search(rf"({_NUMBER})(?!\s*%)\s*(?:units?\s+)?(?:of|in|on|from)?\s*$", before, re.IGNORECASE):
-        verb = _classify_verb_rightmost(before[: m.start()])
-        if mode := _mode_for_verb(verb):
-            return _ParsedStepRequest(sym, partner, mode, float(m.group(1)), verb)
-
-    # Pattern 1: "<verb> <obj> to <num>" or "<obj> to <num>" (forbids trailing "%")
-    if m := re.match(rf"\s+(?:up\s+|down\s+)?to\s+({_NUMBER})(?!\s*%)\b", after, re.IGNORECASE):
-        verb = _classify_verb_rightmost(before)
-        return _ParsedStepRequest(sym, partner, "to_target", float(m.group(1)), verb)
-
-    # Pattern 2: "<verb> <obj> [to <verb>] by <num>" (supports "allow RFish to worsen by 0.5")
+    """Parse ``<obj> ...`` trailing target/shorthand/casual step requests (<= 6 returns)."""
+    # Pattern 1: "<verb> <obj> [aspiration level] to <num>" or "<obj> to <num>" (forbids trailing "%")
     if m := re.match(
-        rf"\s+(?:(?:to\s+)?(?:{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS})\s+)?"
+        rf"\s+(?:(?:aspiration(?:\s+level)?|level|target|value)\s+)?(?:up\s+|down\s+)?to\s+({_NUMBER})(?!\s*%)\b",
+        after,
+        re.IGNORECASE,
+    ):
+        return _ParsedStepRequest(sym, partner, "to_target", float(m.group(1)), _classify_verb_rightmost(before))
+
+    # Pattern 2: "<verb> <obj> [up|down] [to <verb>] by <num>" (supports "push WQCity up by 0.50")
+    if m := re.match(
+        rf"\s+(?:(?:up|down)\s+)?(?:(?:to\s+)?(?:{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS})\s+)?"
         rf"by\s+({_NUMBER})(?!\s*%)\b",
         after,
         re.IGNORECASE,
@@ -284,7 +293,36 @@ def _parse_mention_request(
             return _ParsedStepRequest(sym, partner, mode, float(m.group(1)), verb)
         if re.search(rf"\b{_TARGET_VERBS}\b", before, re.IGNORECASE):
             return _ParsedStepRequest(sym, partner, "to_target", float(m.group(1)), "neutral")
+
+    # Pattern 4: signed shorthand right after objective: "WQCity +0.01?" or "RFish -0.2?"
+    if m := re.match(r"\s*([+-])(\d+(?:\.\d+)?)(?!\s*%)\b", after):
+        sign_verb: Literal["increase", "decrease"] = "increase" if m.group(1) == "+" else "decrease"
+        mode_signed: Literal["increase_by", "decrease_by"] = "increase_by" if m.group(1) == "+" else "decrease_by"
+        return _ParsedStepRequest(sym, partner, mode_signed, float(m.group(2)), sign_verb)
     return None
+
+
+def _parse_mention_request(
+    message: str,
+    mentions: list[tuple[str, int, int]],
+    idx: int,
+) -> _ParsedStepRequest | None:
+    """Try to extract a step request anchored on ``mentions[idx]``."""
+    sym, start, end = mentions[idx]
+    prev_end = mentions[idx - 1][2] if idx > 0 else 0
+    before = _local_before_clause(message, start, prev_end)
+    next_start = mentions[idx + 1][1] if idx + 1 < len(mentions) else len(message)
+    after = message[end : min(next_start, end + 50)]
+    others = list(dict.fromkeys(s for j, (s, _, _) in enumerate(mentions) if j != idx and s != sym))
+    partner = others[0] if len(others) == 1 else None
+
+    # Pattern 0 (prefix amount): "give up 0.5 of RFish", "improve 0.05 in WQCity"
+    if m := re.search(rf"({_NUMBER})(?!\s*%)\s*(?:units?\s+)?(?:of|in|on|from)?\s*$", before, re.IGNORECASE):
+        verb = _classify_verb_rightmost(before[: m.start()])
+        if mode := _mode_for_verb(verb):
+            return _ParsedStepRequest(sym, partner, mode, float(m.group(1)), verb)
+
+    return _parse_trailing_step(sym, partner, before, after)
 
 
 def _parse_step_request(message: str, objs: dict[str, _ObjInfo]) -> _ParsedStepRequest | None:
@@ -975,8 +1013,7 @@ def advise_step(  # noqa: PLR0911 - sequential guardrail early-returns keep abst
             handled=True,
             move=None,
             summary_text=(
-                f"In solution {sol_num}, {target.name} is already at {num(target.current)}, "
-                "so no change is needed."
+                f"In solution {sol_num}, {target.name} is already at {num(target.current)}, so no change is needed."
             ),
             abstention_reason="no_change_needed",
             follow_up_questions=[f"What trade-offs are active in solution {sol_num}?"],

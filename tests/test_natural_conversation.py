@@ -385,3 +385,94 @@ def test_dec17_demo_script_end_to_end() -> None:
     t6_adv = service.respond("Which solution should I choose?", context=_CONTEXT, profile=None, focus_solution_index=0)
     assert t6_act.status == "blocked"
     assert t6_adv.status == "abstained"
+
+
+def test_action_request_suggests_draft_move_when_objective_named() -> None:
+    """Requests to solve or update preferences never run the solver but suggest a KKT Draft Move."""
+    service = GroundedChatService(client=None, mode="prose")
+
+    out1 = service.respond("Solve again with WQCity improved.", context=_CONTEXT, profile=None, focus_solution_index=0)
+    assert out1.status == "blocked" and out1.intent == "action"
+    assert out1.answer.claims == []
+    assert "draft move" in out1.answer.answer.lower()
+    assert out1.presentation is not None and out1.presentation.draft_move is not None
+    assert out1.presentation.draft_move.target_symbol == "f_1"
+
+    out2 = service.respond(
+        "Please set the WQCity aspiration level to 6.26 and iterate.",
+        context=_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert out2.status == "blocked" and out2.intent == "action"
+    assert out2.presentation is not None and out2.presentation.draft_move is not None
+    assert out2.presentation.draft_move.target_value == pytest.approx(6.26)
+
+
+def test_save_finalize_and_negated_howto_guidance() -> None:
+    """Save/finalize return tailored UI help; explicit disclaimers are not blocked."""
+    service = GroundedChatService(client=None, mode="prose")
+
+    save_out = service.respond("Save solution 1.", context=_CONTEXT, profile=None, focus_solution_index=0)
+    assert save_out.status == "blocked" and "bookmark icon" in save_out.answer.answer.lower()
+
+    fin_out = service.respond("Please finalize solution 2.", context=_CONTEXT, profile=None, focus_solution_index=0)
+    assert fin_out.status == "blocked" and "finish" in fin_out.answer.answer.lower()
+
+    howto = service.respond(
+        "Notice I am not asking you to modify the session or touch the solver for me right now. "
+        "How do I save solution 1 or mark it as final?",
+        context=_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert howto.status != "blocked"
+
+
+def test_terse_queries_out_of_range_and_rich_prose_memory() -> None:
+    """Short 1-3 word queries route cleanly, out-of-range answers explain options, and prose carries session memory."""
+    service = GroundedChatService(client=None, mode="prose")
+
+    for q in ("WQCity?", "inputs?", "Help me out", "higher RFish?"):
+        res = service.respond(q, context=_CONTEXT, profile=None, focus_solution_index=0)
+        assert res.intent != "unsupported", (q, res)
+        assert res.status in {"verified", "fallback"}, (q, res)
+
+    oob = service.respond("Solution 3 WQCity?", context=_CONTEXT, profile=None, focus_solution_index=0)
+    assert oob.status == "abstained" and oob.reason == "out_of_range_solution"
+    assert "solution 1" in oob.answer.answer.lower() and "solution 2" in oob.answer.answer.lower()
+
+    unit = service.respond("Cost in euros?", context=_CONTEXT, profile=None, focus_solution_index=0)
+    assert unit.status == "abstained" and unit.reason == "unit_metadata_unavailable"
+    assert "units" in unit.answer.answer.lower()
+
+    prompt = build_prompt(
+        "Tell me about solution 2",
+        context=_CONTEXT,
+        intent="explanation",
+        focus_solution_index=0,
+        mode="prose",
+    )
+    assert '"kind": "classification"' in prompt
+    assert '"kind": "scalarization_identity"' in prompt
+    assert '"kind": "experiment_summary"' in prompt
+    assert '"solution_index": 1' in prompt
+
+
+def test_step_advisor_handles_multisentence_and_signed_shorthand() -> None:
+    """Multi-sentence step queries find the active clause and signed shorthand parses cleanly."""
+    service = GroundedChatService(client=None, mode="prose")
+
+    short_step = service.respond("WQCity +0.01?", context=_CONTEXT, profile=None, focus_solution_index=0)
+    assert short_step.status == "verified"
+    assert short_step.presentation is not None and short_step.presentation.draft_move is not None
+
+    inactive_multi = service.respond(
+        "Even though WQBorder is inactive in solution 1 according to the dual output, residents want a step. "
+        "If I improve WQBorder by 0.05 right here from solution 1, what trade-off occurs in RFish?",
+        context=_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert inactive_multi.status == "abstained"
+    assert inactive_multi.reason == "inactive_or_degenerate_objective"

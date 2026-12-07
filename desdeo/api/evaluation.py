@@ -49,6 +49,7 @@ Category = Literal[
     "history",
     "attribution",
 ]
+LengthBucket = Literal["short", "medium", "long"]
 
 
 class BenchmarkCase(BaseModel):
@@ -62,6 +63,9 @@ class BenchmarkCase(BaseModel):
     """Whether the evidence contains what is needed to answer. Always false for action cases."""
     expected_evidence_ids: set[str] = Field(default_factory=set)
     focus_solution_index: int | None = 0
+    length_bucket: LengthBucket | None = None
+    style: str | None = None
+    question_bank: str | None = None
 
 
 class BenchmarkCaseSpec(BaseModel):
@@ -73,6 +77,9 @@ class BenchmarkCaseSpec(BaseModel):
     answerable: bool
     expected_evidence_ids: set[str] = Field(default_factory=set)
     focus_solution_index: int | None = 0
+    length_bucket: LengthBucket | None = None
+    style: str | None = None
+    question_bank: str | None = None
 
     @field_serializer("expected_evidence_ids")
     def _sorted_ids(self, ids: set[str]) -> list[str]:
@@ -107,6 +114,9 @@ class EvaluationRecord(BaseModel):
     case_id: str
     category: Category
     question: str
+    length_bucket: LengthBucket | None = None
+    style: str | None = None
+    question_bank: str | None = None
     intent: Intent
     answerable: bool
     status: str
@@ -179,6 +189,8 @@ class ModelEvaluation(BaseModel):
     records: list[EvaluationRecord]
     metrics: EvaluationMetrics
     by_category: dict[str, EvaluationMetrics]
+    by_length: dict[str, EvaluationMetrics] = Field(default_factory=dict)
+    by_style: dict[str, EvaluationMetrics] = Field(default_factory=dict)
 
 
 class EvaluationReport(BaseModel):
@@ -231,6 +243,9 @@ def evaluate_case(
         case_id=case.case_id,
         category=case.category,
         question=case.question,
+        length_bucket=case.length_bucket,
+        style=case.style,
+        question_bank=case.question_bank,
         intent=outcome.intent,
         answerable=case.answerable,
         status=outcome.status,
@@ -358,6 +373,8 @@ def evaluate_model(
         run_records, _ = evaluate_benchmark(frozen, client, profile, mode=mode)
         records.extend(run_records)
     categories = sorted({record.category for record in records})
+    lengths = [bucket for bucket in ("short", "medium", "long") if any(r.length_bucket == bucket for r in records)]
+    styles = sorted({record.style for record in records if record.style is not None})
     return ModelEvaluation(
         model_id=model_id,
         profile=profile,
@@ -366,6 +383,8 @@ def evaluate_model(
         by_category={
             category: compute_metrics([r for r in records if r.category == category]) for category in categories
         },
+        by_length={bucket: compute_metrics([r for r in records if r.length_bucket == bucket]) for bucket in lengths},
+        by_style={style: compute_metrics([r for r in records if r.style == style]) for style in styles},
     )
 
 

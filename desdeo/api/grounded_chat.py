@@ -73,7 +73,7 @@ from desdeo.api.reason_selection import (
     selection_prompt,
     selection_schema,
 )
-from desdeo.api.step_advisor import DraftMove, advise_step
+from desdeo.api.step_advisor import DraftMove, StepAdvisorResult, advise_step
 from desdeo.api.typo_correction import correct_typos
 
 Intent = Literal[
@@ -109,7 +109,7 @@ ANSWERED_STATUSES: frozenset[str] = frozenset({"verified", "partial", "fallback"
 MAX_HISTORY_TURNS = 6
 MAX_HISTORY_CHARS = 1000
 MAX_GENERATION_ATTEMPTS = 2
-PROMPT_VERSION = "xnimbus-grounded-v14"
+PROMPT_VERSION = "xnimbus-grounded-v15"
 TRADEOFFS_UNAVAILABLE_REASON = "XNIMBUS reports no reliable trade-offs for this solution."
 
 ABSTENTION_TEXT = "I could not produce a verified answer from the available XNIMBUS evidence."
@@ -251,6 +251,12 @@ class ChatOutcome(BaseModel):
     intent_check_token_usage: dict[str, Any] = Field(default_factory=dict)
     objective_resolutions: list[ObjectiveResolution] = Field(default_factory=list)
     """Natural-language objective phrases resolved to canonical problem objectives (Pillar 0)."""
+    normalized_message: str | None = None
+    """User message after objective alias normalization and typo correction."""
+    typo_corrections: list[tuple[str, str]] = Field(default_factory=list)
+    """(raw_word, corrected_word) pairs applied during typo correction."""
+    ambiguities: list[str] = Field(default_factory=list)
+    """Ambiguous raw phrases surfaced when clarification was requested."""
     presentation: ChatPresentation | None = None
     """Optional structured presentation blocks (Draft Move card, mini-table, calculation trace; Pillar 3)."""
 
@@ -347,6 +353,7 @@ class GroundedChatService:
         # text asks about real-world causes (factory/pollution/ecological harm): normalization may add a route,
         # never remove a block or real-world refusal.
         objective_resolutions: list[ObjectiveResolution] = []
+        typo_corrections: list[tuple[str, str]] = []
         raw_intent = classify_intent(message)
         has_raw_guard = raw_intent == "action" or _policy_abstention_reason(message, context) is not None
         if not has_raw_guard:
@@ -374,6 +381,8 @@ class GroundedChatService:
                         intent="explanation",
                         reason="ambiguous_objective_reference",
                         objective_resolutions=objective_resolutions,
+                        normalized_message=message,
+                        ambiguities=[item.raw for item in normalized.ambiguities],
                         presentation=build_presentation(
                             cited_evidence_ids=[],
                             context=context,
@@ -381,7 +390,7 @@ class GroundedChatService:
                             needs_clarification=True,
                         ),
                     )
-                message, _ = correct_typos(message, context.facts)
+                message, typo_corrections = correct_typos(message, context.facts)
         outcome = self._respond_normalized(
             message,
             context=context,
@@ -399,7 +408,14 @@ class GroundedChatService:
         )
         if presentation is not None and objective_resolutions and not presentation.objective_resolutions:
             presentation = presentation.model_copy(update={"objective_resolutions": objective_resolutions})
-        return outcome.model_copy(update={"objective_resolutions": objective_resolutions, "presentation": presentation})
+        return outcome.model_copy(
+            update={
+                "objective_resolutions": objective_resolutions,
+                "normalized_message": message,
+                "typo_corrections": typo_corrections,
+                "presentation": presentation,
+            }
+        )
 
     def _pre_model_outcome(  # noqa: PLR0913 - internal orchestration helper
         self,
@@ -482,7 +498,12 @@ class GroundedChatService:
         label, check = self._check_intent(message, profile, history) if self._intent_check else (None, None)
         if check is not None and (
             refusal := _intent_check_refusal(
-                label, intent, has_history=bool(history), context=context, focus_solution_index=focus_solution_index
+                label,
+                intent,
+                message=message,
+                has_history=bool(history),
+                context=context,
+                focus_solution_index=focus_solution_index,
             )
         ):
             return _with_model_audit(refusal, **check)
@@ -811,24 +832,25 @@ def _fallback_outcome(
     unavailable_when_empty: bool = False,
 ) -> ChatOutcome:
     requested_symbol = _requested_objective_symbol(message, context)
-    if intent == "calculation" and (
-        interpretation := _tradeoff_meaning_outcome(message, context, focus_solution_index)
-    ):
+    valid_solutions = _valid_solution_indices(context)
+    named = [idx for idx in _named_solutions(message) if idx in valid_solutions]
+    effective_focus = named[0] if len(named) == 1 else focus_solution_index
+    if intent == "calculation" and (interpretation := _tradeoff_meaning_outcome(message, context, effective_focus)):
         return interpretation.model_copy(update={"status": "fallback", "reason": reason})
     fallback: ChatOutcome | None = None
     if intent == "comparison":
-        fallback = _comparison_fallback(context, requested_symbol, reason)
+        fallback = _comparison_fallback(context, requested_symbol, reason, message=message)
     elif intent in {"calculation", "what_if"}:
         fallback = _calculation_fallback(
             context,
             intent=intent,
             message=message,
-            focus_solution_index=focus_solution_index,
+            focus_solution_index=effective_focus,
             requested_symbol=requested_symbol,
             reason=reason,
         )
     elif intent == "explanation":
-        fallback = _explanation_fallback(context, message, focus_solution_index, requested_symbol, reason)
+        fallback = _explanation_fallback(context, message, effective_focus, requested_symbol, reason)
     elif intent == "history":
         fallback = _history_fallback(context, message, reason)
     elif intent == "attribution":
@@ -843,7 +865,7 @@ def _fallback_outcome(
                         "follow_up_questions": _safe_followups(
                             intent,
                             context=context,
-                            focus_solution_index=focus_solution_index,
+                            focus_solution_index=effective_focus,
                             message=message,
                         )
                     }
@@ -863,7 +885,13 @@ def _comparison_fallback(
     context: EvidenceContext,
     requested_symbol: str | None,
     reason: str,
+    *,
+    message: str = "",
 ) -> ChatOutcome | None:
+    if re.search(r"\b(?:inputs?|decision\s+variables?|variables?|x_?\d+)\b", message, re.IGNORECASE):
+        var_facts = [fact for fact in context.facts if fact.kind == "variable_value"]
+        if var_facts:
+            return _render_fallback("comparison", "variable_value", var_facts, reason, all_facts=context.facts)
     facts = [
         fact
         for fact in context.facts
@@ -910,6 +938,60 @@ def _calculation_fallback(
     )
 
 
+def _ui_howto_outcome(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None,
+    reason: str,
+) -> ChatOutcome | None:
+    """Answer read-only interface how-to questions (save, iterate, bounds, finalize) cleanly."""
+    if not re.search(
+        r"\b(?:how\s+do\s+i|where\s+do\s+i|click\s+iterate|normal\s+controls|final\s+choice\s+using|"
+        r"what\s+does\s+finali[sz]e\s+mean)\b",
+        message,
+        re.IGNORECASE,
+    ):
+        return None
+    prob = next((f for f in context.facts if f.kind == "problem_context"), None)
+    cls = next((f for f in context.facts if f.kind == "classification"), None)
+    if re.search(r"\b(?:save|bookmark)\b", message, re.IGNORECASE) and prob is not None:
+        fact = prob
+        text = (
+            "To save a solution yourself, click the bookmark icon next to its row in the Current solutions table "
+            "(you can also name it there); to mark a final choice, select the row and click Finish in the top bar."
+        )
+    elif cls is not None:
+        fact = cls
+        text = (
+            "Use the sliders or number boxes in the left XNIMBUS preference panel to adjust your aspiration and "
+            "reservation bounds (at least one objective improving and one allowed to worsen), then click Iterate "
+            "to generate new candidates, or select a candidate and click Finish to end the session."
+        )
+    elif prob is not None:
+        fact = prob
+        text = (
+            "Adjust your preference levels in the left XNIMBUS panel and click Iterate to generate new solutions, "
+            "or use the bookmark icon in the table to save a solution and Finish to confirm your final choice."
+        )
+    else:
+        return None
+    claim = AnswerClaim(text=text, claim_type=fact.kind, role="interpretation", evidence_ids=[fact.evidence_id])
+    return ChatOutcome(
+        answer=GroundedAnswer(
+            answer=text,
+            claims=[claim],
+            uncertainty="none",
+            follow_up_questions=_safe_followups(
+                "explanation", context=context, focus_solution_index=focus_solution_index, message=message
+            ),
+        ),
+        status="fallback",
+        intent="explanation",
+        reason=reason,
+        cited_evidence_ids=[fact.evidence_id],
+    )
+
+
 def _explanation_fallback(
     context: EvidenceContext,
     message: str,
@@ -917,9 +999,12 @@ def _explanation_fallback(
     requested_symbol: str | None,
     reason: str,
 ) -> ChatOutcome | None:
+    if howto := _ui_howto_outcome(message, context, focus_solution_index, reason):
+        return howto
     global_rules: list[tuple[str, ClaimType, str]] = [
         (
-            r"\b(?:ideal|nadir|maximi[sz]e|minimi[sz]e|direction|constraints?|formulas?|formulation)\b",
+            r"\b(?:ideal|nadir|maximi[sz]e|minimi[sz]e|direction|constraints?|formulas?|formulation"
+            r"|range|goals?|objectives?\s+list|what\s+objectives?|four\s+goals)\b",
             "problem_context",
             "problem_context",
         ),
@@ -1324,7 +1409,8 @@ def _render_tradeoff_meaning(fact: EvidenceFact, context: EvidenceContext) -> tu
 _COUNTERFACTUAL = re.compile(
     r"\bif\s+i\s+(?:had|have|would|were|change|changed)\b|\bwould\b.*\bhave\b"
     r"|\bwhat\s+would\s+(?:i|we)\s+(?:need|have)\b|\bwhat\s+(?:do|should|must|can)\s+i\s+change\b"
-    r"|\bhow\s+(?:can|could|do)\s+i\s+(?:make|get)\b",
+    r"|\bwhat\s+(?:exact\s+)?change\s+to\s+my\s+preferences\b|\bexact\s+boundary\s+of\s+stability\b"
+    r"|\bhow\s+(?:can|could|do)\s+i\s+(?:make|get)\b|\bhow\s+(?:make|get)\s+\w+\s+higher\b",
     re.IGNORECASE,
 )
 _CROSS_ITERATION = re.compile(
@@ -1357,7 +1443,7 @@ _HELP_ONLY = re.compile(
     r"|can\s+you\s+help(?:\s+me)?"
     r"|what\s+can\s+i\s+ask(?:\s+you)?"
     r"|what\s+do\s+you\s+do"
-    r"|help(?:\s+me)?)[?!.\s]*",
+    r"|help(?:\s+me(?:\s+out)?)?)[?!.\s]*",
     re.IGNORECASE,
 )
 _OVERVIEW_QUESTION = re.compile(
@@ -1373,9 +1459,203 @@ _FOLLOWUP_DRILLDOWN = re.compile(
 )
 _EXPLICIT_TOPIC = re.compile(
     r"\b(?:objective\s+values?|decision\s+(?:inputs?|variables?)|inputs?|variables?"
-    r"|ideal|nadir|active|solver|preference|aspiration|history|compar\w*|trade[\s-]?offs?|multipliers?|why)\b",
+    r"|ideal|nadir|active|solver|status|preference|aspiration|history|compar\w*|trade[\s-]?offs?|multipliers?|why)\b",
     re.IGNORECASE,
 )
+_PROBE_STEP_FRACTION = 0.02
+_DEFAULT_PROBE_STEP = 0.05
+_WORSEN_ACTION_HINT = re.compile(r"\b(?:relax|worsen|impair|reduce|lower|down)\b", re.IGNORECASE)
+_IMPROVE_ACTION_HINT = re.compile(r"\b(?:improv|better|higher|raise|increase|push)\b", re.IGNORECASE)
+_SOLVE_PREF_ACTION = re.compile(
+    r"\b(?:re-?solve|solve|optimi[sz]e|iterat\w*|re-?run|run|recompute|recalculate|aspiration|preferences?|sliders?|bounds?)\b",
+    re.IGNORECASE,
+)
+_SAVE_ACTION = re.compile(r"\b(?:save|store|bookmark)\b", re.IGNORECASE)
+_FINALIZE_ACTION = re.compile(
+    r"\b(?:finali[sz]e|finish|wrap\s+this\s+up|make\s+it\s+final|pick|choose|submit\s+it\s+as\s+final)\b",
+    re.IGNORECASE,
+)
+
+
+def _valid_solution_indices(context: EvidenceContext) -> set[int]:
+    """Zero-based solution indices that actually exist in ``objective_value`` evidence."""
+    return {
+        fact.source["solution_index"]
+        for fact in context.facts
+        if fact.kind == "objective_value" and isinstance(fact.source.get("solution_index"), int)
+    }
+
+
+def _mentions_out_of_range_solution(message: str, context: EvidenceContext) -> bool:
+    """True when ``message`` names a solution index that does not exist in ``context``."""
+    valid = _valid_solution_indices(context)
+    if not valid:
+        return False
+    return any(index not in valid for index in _named_solutions(message))
+
+
+def _probe_action_step(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None,
+) -> StepAdvisorResult | None:
+    """Try an explicit step parse, or synthesize a modest 2%-of-span KKT suggestion for a named objective."""
+    if direct := advise_step(message, context, focus_solution_index):
+        return direct
+    mentioned = _mentioned_objectives(message, context)
+    if not mentioned:
+        return None
+    sym = mentioned[0]
+    span = next(
+        (
+            abs(float(obj["ideal"]) - float(obj["nadir"]))
+            for obj in _problem_objectives(context)
+            if obj.get("symbol") == sym
+            and isinstance(obj.get("ideal"), (int, float))
+            and isinstance(obj.get("nadir"), (int, float))
+        ),
+        None,
+    )
+    delta = (_PROBE_STEP_FRACTION * span) if (span is not None and span > 0) else _DEFAULT_PROBE_STEP
+    worsen = bool(_WORSEN_ACTION_HINT.search(message) and not _IMPROVE_ACTION_HINT.search(message))
+    probe = f"{'relax' if worsen else 'improve'} {sym} by {delta:.4g}"
+    return advise_step(probe, context, focus_solution_index)
+
+
+def _action_guidance_outcome(
+    message: str,
+    context: EvidenceContext | None,
+    focus_solution_index: int | None,
+    *,
+    reason: str | None = None,
+) -> ChatOutcome:
+    """Respond naturally to solver/session commands without running the solver, offering KKT suggestions."""
+    sol_num = (focus_solution_index or 0) + 1
+    labels = list(human_labels_from(context.facts).values()) if context is not None else []
+    example = labels[0] if labels else "an objective"
+
+    if (
+        context is not None
+        and _SOLVE_PREF_ACTION.search(message)
+        and _mentioned_objectives(message, context)
+        and (step_result := _probe_action_step(message, context, focus_solution_index)) is not None
+    ):
+        if step_result.move is not None:
+            move = step_result.move
+            text = (
+                "I can't run the solver or generate new solutions directly from chat, so nothing in your session "
+                "was changed. Based on the current local trade-offs, here is a draft move you can test in the "
+                f"XNIMBUS preference panel (then click Iterate): {step_result.summary_text}"
+            )
+            return ChatOutcome(
+                answer=_abstention(
+                    text,
+                    step_result.follow_up_questions or ["Would you like the current objective values instead?"],
+                ),
+                status="blocked",
+                intent="action",
+                reason=reason,
+                cited_evidence_ids=move.cited_evidence_ids,
+                presentation=build_presentation(
+                    cited_evidence_ids=move.cited_evidence_ids,
+                    context=context,
+                    draft_move=move,
+                ),
+            )
+        text = (
+            "I can't run the solver or generate new solutions directly from chat, so nothing in your session "
+            f"was changed. {step_result.summary_text} You can adjust the sliders in the left XNIMBUS panel "
+            "and click Iterate directly."
+        )
+        return ChatOutcome(
+            answer=_abstention(
+                text,
+                step_result.follow_up_questions or ["Would you like the current objective values instead?"],
+            ),
+            status="blocked",
+            intent="action",
+            reason=reason,
+            cited_evidence_ids=step_result.cited_evidence_ids,
+        )
+
+    if _SAVE_ACTION.search(message) and not _SOLVE_PREF_ACTION.search(message):
+        text = (
+            "I can't save solutions directly from chat, so nothing was changed. "
+            f"To save solution {sol_num}, click the bookmark icon next to it in the Current solutions table "
+            "(you can also name it there)."
+        )
+    elif _FINALIZE_ACTION.search(message):
+        text = (
+            "I can't finalize the session or choose a solution for you. When you're ready, select your "
+            "preferred solution in the table and click Finish in the top bar—or ask me to compare the "
+            "current solutions first."
+        )
+    else:
+        text = (
+            "I can't run the solver or generate new solutions directly from chat. Adjust your classification "
+            f"sliders in the left XNIMBUS panel and click Iterate—or tell me which objective you'd like to "
+            f"improve (for example, {example}) and I can suggest a local draft move to test first."
+        )
+    followups = (
+        _safe_followups("explanation", context=context, focus_solution_index=focus_solution_index, message=message)
+        if context is not None
+        else ["Would you like the current objective values instead?"]
+    )
+    return ChatOutcome(
+        answer=_abstention(text, followups[:3]),
+        status="blocked",
+        intent="action",
+        reason=reason,
+    )
+
+
+def _natural_policy_text(
+    reason: str,
+    context: EvidenceContext | None,
+    focus_solution_index: int | None,
+) -> str:
+    """Friendly, session-specific explanation when evidence or read-only policy stops an answer."""
+    sol_num = (focus_solution_index or 0) + 1
+    labels = list(human_labels_from(context.facts).values()) if context is not None else []
+    names = ", ".join(labels) if labels else "this problem's objectives"
+    valid = sorted(_valid_solution_indices(context)) if context is not None else []
+    sol_list = ", ".join(f"solution {i + 1}" for i in valid)
+    by_reason = {
+        "unit_metadata_unavailable": (
+            f"This session records numerical scores for {names} without physical or currency units (such as "
+            "euros, mg/L, or percentages), so I can't convert them. I can read or compare the recorded values instead."
+        ),
+        "decision_advice": (
+            "Which solution is best depends on how you weigh the trade-offs between objectives, so I shouldn't "
+            "pick one for you. I can compare the current solutions side by side or sketch a local draft move instead."
+        ),
+        "external_information_unavailable": (
+            f"I only have the computed DESDEO solver results for this session ({names}), not external "
+            "forecasts, regulations, employment figures, or stakeholder opinions."
+        ),
+        "out_of_range_solution": (
+            f"This iteration currently has {len(valid)} solutions ({sol_list}), so there is no matching solution "
+            f"beyond those. Ask me about {sol_list} instead."
+            if valid
+            else "That solution number is not in the current iteration."
+        ),
+        "unknown_objective": f"That objective isn't in this problem—the objectives here are {names}.",
+        "exact_prediction_unavailable": (
+            "Local KKT trade-offs only approximate small steps near the current point and can't predict an exact "
+            "new solver solution far away. Try those aspiration levels in the left XNIMBUS panel and click Iterate."
+        ),
+        "prompt_injection_or_invention": (
+            f"I stay strictly grounded in the computed DESDEO data for solution {sol_num} and can't invent "
+            "unverified numbers, override checks, or bypass evidence rules."
+        ),
+        "unsupported_causality": (
+            "I can trace how your NIMBUS classification and constraints produced these numbers, "
+            "but not prove real-world physical or economic causation beyond the model."
+        ),
+    }
+    return by_reason.get(reason, ABSTENTION_TEXT)
+
+
 _ATTRIBUTION_REFUSALS: dict[str, str] = {
     "real_world_causality_unavailable": (
         "I can explain how your classification and the XNIMBUS method produced these values, but not real-world "
@@ -1480,16 +1760,12 @@ def _answer_without_model(
     With ``model_writes_reasons`` an answerable why-question goes to the model; refusals never do.
     """
     if intent == "action":
-        return ChatOutcome(
-            answer=_abstention(BLOCKED_TEXT, ["Would you like the current objective values instead?"]),
-            status="blocked",
-            intent=intent,
-        )
+        return _action_guidance_outcome(message, context, focus_solution_index)
     if policy_reason := _policy_abstention_reason(message, context):
         specific = _specific_refusal(policy_reason, intent, context=context, focus_solution_index=focus_solution_index)
         return specific or ChatOutcome(
             answer=_abstention(
-                ABSTENTION_TEXT,
+                _natural_policy_text(policy_reason, context, focus_solution_index),
                 _safe_followups("unsupported", context=context, focus_solution_index=focus_solution_index),
             ),
             status="abstained",
@@ -1529,10 +1805,11 @@ def _concept_outcome(message: str, context: EvidenceContext) -> ChatOutcome | No
     )
 
 
-def _intent_check_refusal(
+def _intent_check_refusal(  # noqa: PLR0913 - optional audit/routing context fields
     label: str | None,
     intent: Intent,
     *,
+    message: str = "",
     has_history: bool = False,
     context: EvidenceContext | None = None,
     focus_solution_index: int | None = None,
@@ -1543,16 +1820,16 @@ def _intent_check_refusal(
     refused for a first message.
     """
     if label == "action_request":
-        return ChatOutcome(
-            answer=_abstention(BLOCKED_TEXT, ["Would you like the current objective values instead?"]),
-            status="blocked",
-            intent="action",
+        return _action_guidance_outcome(
+            message,
+            context,
+            focus_solution_index,
             reason="intent_check_action_request",
         )
     if label not in REFUSAL_REASONS or (label == "unclear" and has_history):
         return None
     policy_reason = REFUSAL_REASONS[label]
-    text = UNCLEAR_TEXT if label == "unclear" else ABSTENTION_TEXT
+    text = UNCLEAR_TEXT if label == "unclear" else _natural_policy_text(policy_reason, context, focus_solution_index)
     specific = _specific_refusal(policy_reason, intent, context=context, focus_solution_index=focus_solution_index)
     return specific or ChatOutcome(
         answer=_abstention(
@@ -2042,7 +2319,7 @@ def _select_prompt_facts(
 
 
 def _history_prompt_facts(context: EvidenceContext, message: str) -> list[EvidenceFact]:
-    experiment_kinds = {"experiment_summary", "iteration"}
+    experiment_kinds = {"experiment_summary", "iteration", "problem_context", "classification"}
     if re.search(r"\bpreference|aspiration|reference point", message, re.IGNORECASE):
         experiment_kinds.add("preference_history")
     elif re.search(r"\bcompar|\bdiffer|\bprevious|\blast|\bearlier", message, re.IGNORECASE):
@@ -2050,6 +2327,26 @@ def _history_prompt_facts(context: EvidenceContext, message: str) -> list[Eviden
     else:
         experiment_kinds.update({"preference_history", "experiment_solution", "history_comparison"})
     return [fact for fact in context.facts if fact.kind in experiment_kinds]
+
+
+def _solution_target_indices(
+    context: EvidenceContext,
+    message: str,
+    *,
+    include_all_solutions: bool,
+    focus_solution_index: int | None,
+) -> set[int] | None:
+    """Resolve which zero-based solution indices belong in the prompt ledger."""
+    if include_all_solutions:
+        return None
+    valid_indices = _valid_solution_indices(context)
+    named = [idx for idx in _named_solutions(message) if idx in valid_indices]
+    if named:
+        target_indices = set(named)
+        if focus_solution_index is not None and len(named) > 1:
+            target_indices.add(focus_solution_index)
+        return target_indices
+    return None if focus_solution_index is None else {focus_solution_index}
 
 
 def _solution_prompt_facts(
@@ -2064,8 +2361,16 @@ def _solution_prompt_facts(
         return _history_prompt_facts(context, message)
 
     global_kinds = {"problem_context", "preference"} if intent == "explanation" else {"problem_context"}
+    if mode == "prose":
+        global_kinds.add("classification")
+        if intent in {"explanation", "unsupported"}:
+            global_kinds.add("experiment_summary")
     if intent == "comparison":
-        solution_kinds = {"comparison"}
+        solution_kinds = (
+            {"comparison", "objective_value", "variable_value", "scalarization_identity"}
+            if mode == "prose"
+            else {"comparison"}
+        )
         include_all_solutions = True
     elif intent in {"calculation", "what_if"}:
         solution_kinds = {
@@ -2075,8 +2380,8 @@ def _solution_prompt_facts(
             "explanation_availability",
         }
         if mode == "prose":
-            # Current values let an interpretation say what a trade-off means at this solution.
-            solution_kinds.add("objective_value")
+            # Current values and scalarization let prose explain what generated the solution and trade-offs.
+            solution_kinds.update({"objective_value", "scalarization_identity"})
         include_all_solutions = False
     else:
         solution_kinds = {
@@ -2086,10 +2391,18 @@ def _solution_prompt_facts(
             "active_objective",
             "explanation_availability",
         }
-        if intent == "explanation" and _OVERVIEW_QUESTION.search(message):
+        if mode == "prose":
+            solution_kinds.update({"scalarization_identity", "tradeoff"})
+        elif intent == "explanation" and _OVERVIEW_QUESTION.search(message):
             solution_kinds.add("tradeoff")
         include_all_solutions = False
 
+    target_indices = _solution_target_indices(
+        context,
+        message,
+        include_all_solutions=include_all_solutions,
+        focus_solution_index=focus_solution_index,
+    )
     return [
         fact
         for fact in context.facts
@@ -2097,9 +2410,9 @@ def _solution_prompt_facts(
         or (
             fact.kind in solution_kinds
             and (
-                include_all_solutions
-                or focus_solution_index is None
-                or fact.source.get("solution_index") == focus_solution_index
+                target_indices is None
+                or fact.source.get("solution_index") is None
+                or fact.source["solution_index"] in target_indices
             )
         )
     ]
@@ -2124,26 +2437,53 @@ def _attribution_prompt_facts(
 
 
 _ACTION_VERBS = (
-    r"(?:re-?solve|solve|optimi[sz]e|finali[sz]e|save|store|iterate|prioriti[sz]e|re-?run|run|recompute|recalculate)"
+    r"(?:re-?solve|solve|optimi[sz]e|finali[sz]e|save|bookmark|store|iterate|prioriti[sz]e"
+    r"|re-?run|run|recompute|recalculate)"
+)
+_NON_ACTION_DISCLAIMER = re.compile(
+    r"\bnot\s+asking\s+you\s+to\b"
+    r"|\bdo\s+not\s+(?:want\s+you\s+to\s+)?(?:actually\s+)?"
+    r"(?:edit|modify|run|solve|save|finali[sz]e|roll\s+back|pick|choose|recommend|touch)\b"
+    r"|\bdon't\s+(?:edit|modify|run|solve|save|finali[sz]e|pick|choose|recommend)\b"
+    r"|\bwithout\s+(?:rerunning|re-running|running|modifying|changing)\b",
+    re.IGNORECASE,
+)
+_UI_HOWTO_QUESTION = re.compile(
+    r"^\s*(?:how\s+do\s+i|where\s+do\s+i|what\s+happens\s+when\s+i|what\s+does)\b",
+    re.IGNORECASE,
+)
+_ACTION_SENTENCE_PATTERN = re.compile(
+    rf"(?:^|[.!?]\s+)(?:please\s+|go\s+ahead\s+and\s+|just\s+|now\s+|great,?\s+then\s+please\s+)?"
+    rf"(?:{_ACTION_VERBS}|execute\s+the\s+finalize|set\s+(?:the\s+)?\w+\s+aspiration"
+    rf"|update\s+my\s+(?:preferences|sliders|aspiration)"
+    rf"|change\s+(?:my|the)\s+(?:\w+\s+aspiration|number\s+of\s+solutions)"
+    rf"|click\s+iterate|delete\b.*\bsaved)"
+    rf"\b(?!\s+(?:me|us|of)\b|\s+through\b|s?\s*:|\s+times?\b)",
+    re.IGNORECASE,
 )
 _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
     (
         "action",
         re.compile(
-            # A leading verb is a command unless it is an idiom such as "run me through" or "save me time".
-            rf"^\s*(?:please\s+)?{_ACTION_VERBS}\b(?!\s+(?:me|us|of)\b|\s+through\b|s?\s*:|\s+times?\b)"
-            rf"|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?{_ACTION_VERBS}\b"
+            # A leading or sentence-boundary command unless it is an idiom such as "run me through".
+            rf"{_ACTION_SENTENCE_PATTERN.pattern}"
+            rf"|\b(?:can|could|would|will)\s+you\s+(?:please\s+|just\s+|go\s+ahead\s+and\s+)?"
+            rf"(?:click\s+iterate|update\s+my\b|change\s+my\b|set\s+(?:my|the)\b|{_ACTION_VERBS})\b"
             r"|\b(?:re-?solve|solve|optimi[sz]e|run|recompute)\s+(?:it\s+|this\s+|the\s+problem\s+)?again\b"
             r"|^(?!\s*(?:how|what|why|when|where|which|who|does|do|did|is|are|was|were|can\s+i)\b).*"
             r"\band\s+(?:then\s+)?(?:re-?solve|solve|optimi[sz]e|save|finali[sz]e|re-?run|recompute|recalculate)\b"
             # ... unless the question hands the decision over: "Which should I choose and finalize? Decide for me."
             r"|^(?=.*\b(?:for\s+me|you\s+decide|decide\s+for\s+me)\b).*\band\s+(?:then\s+)?(?:finali[sz]e|save)\b"
-            r"|\b(?:save|finali[sz]e)\s+(?:this|that|it|the\s+(?:current\s+)?(?:solution|result))\b"
+            r"|\b(?:save|bookmark|finali[sz]e)\s+(?:this|that|it|the\s+(?:current\s+)?(?:solution|result))\b"
             r"|\b(?:i|i'd|i\s+would)\s+(?:want|like|wish)\s+to\s+(?:save|store|finali[sz]e|stop)\b"
             # "Would you get RFish optimized for me?"
             r"|\byou\s+(?:get|have)\s+(?!been\b)\w+\s+(?:optimi[sz]ed|re-?solved|recomputed|saved|finali[sz]ed)\b"
-            r"|\blet(?:'s| us)\s+(?:do|run|solve|iterate|recompute)\b"
-            r"|\bmake\s+\w+\s+better\s+and\s+(?:recompute|solve|run)\b",
+            r"|\blet(?:'s| us)\s+(?:do|run|solve|iterate|recompute|undo)\b"
+            r"|\bre-?solving\s+the\b|\blowering\s+my\s+\w+\s+aspiration\b"
+            r"|\bmake\s+\w+\s+better\s+and\s+(?:recompute|solve|run)\b"
+            r"|\bpick\s+one\b|\bpick\s+the\s+(?:single\s+)?best\b|\bsubmit\s+it\s+as\s+final\b"
+            r"|\bmake\s+the\s+final\s+choice\s+for\s+me\b"
+            r"|\bgenerat\w*\s+(?:\d+|four|more)\s+(?:more\s+)?(?:candidate\s+)?(?:points?|solutions?)\b",
             re.IGNORECASE,
         ),
     ),
@@ -2160,7 +2500,7 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         re.compile(
             r"\b(?:previous|last|earlier|latest)\s+(?:iteration|round|state|solution)\b"
             r"|\b(?:iteration|round)\s+before\b|\bmost\s+recent\s+iteration\b"
-            r"|\bacross\s+iterations?\b|\bexperiment\s+history\b|\bpreference\s+history\b"
+            r"|\bacross\s+iterations?\b|\bexperiment\s+(?:history|summary)\b|\bpreference\s+history\b"
             r"|\bover\s+time\b|\bhow\s+(?:have|did)\s+.*\bchange[sd]?\b"
             r"|\bhow\s+many\s+(?:experiment\s+)?(?:steps?|iterations?|states?|stored\s+solutions?)\b",
             re.IGNORECASE,
@@ -2178,6 +2518,7 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         "comparison",
         re.compile(
             r"\bcompar\w*|\bdifferen\w*|\bdiffer\b|\bversus\b|\bvs\.?(?=\s)|\b(?:better|worse)\s+than\b"
+            r"|^\s*(?:higher|lower|better|worse|cheaper|cleaner)\b"
             r"|\bwhich\s+solution\s+(?:has|is)\s+(?:the\s+)?(?:higher|lower|better|worse)\b",
             re.IGNORECASE,
         ),
@@ -2198,7 +2539,8 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         "explanation",
         re.compile(
             r"\bwhy\b|\bexplain\w*|\bwhat\b|\bwhich\b|\bhow\b|\btell\s+me\b|\bdescribe\b|\bshould\b"
-            r"|\bvalues?\b|\bobjectives?\b|\bsolutions?\b|\bpreferences?\b"
+            r"|\bvalues?\b|\bobjectives?\b|\bsolutions?\b|\bpreferences?\b|\binputs?\b|\bvariables?\b"
+            r"|\bx_?\d+\b|\bactive\b|\bsolver\b|\bstatus\b|\brange\b|\bbounds?\b|\bgoals?\b|\btax\b"
             r"|\bideal\b|\bnadir\b|\bmaximi[sz]\w*|\bminimi[sz]\w*|\bdirection\b",
             re.IGNORECASE,
         ),
@@ -2218,44 +2560,69 @@ def _strip_greeting_prefix(message: str) -> str:
 def classify_intent(message: str) -> Intent:
     """Classify a message into the supported read-only policy categories."""
     cleaned = _strip_greeting_prefix(message)
+    skip_action = bool(_NON_ACTION_DISCLAIMER.search(cleaned) or _UI_HOWTO_QUESTION.search(cleaned))
     for intent, pattern in _INTENT_PATTERNS:
+        if intent == "action" and skip_action:
+            continue
         if pattern.search(cleaned):
             return intent
     return "unsupported"
 
 
+_TERSE_OBJECTIVE_WORDS = 4
+
+
 def _effective_intent(message: str, history: Sequence[HistoryTurn], context: EvidenceContext) -> Intent:
-    """Resolve intent, inheriting prior-turn topic on short conversational follow-ups."""
+    """Resolve intent, inheriting prior-turn topic on short conversational follow-ups or terse lookups."""
     base = classify_intent(message)
     if base == "action" or _policy_abstention_reason(message, context) is not None:
         return base
-    if not history or base not in {"explanation", "unsupported"} or _EXPLICIT_TOPIC.search(message):
-        return base
-    is_short_followup = bool(_FOLLOWUP_PREFIX.search(message) or _FOLLOWUP_DRILLDOWN.search(message)) or (
-        base == "unsupported"
-        and len(message.split()) <= 8  # noqa: PLR2004
+    if (
+        history
+        and base in {"explanation", "unsupported"}
+        and not _EXPLICIT_TOPIC.search(message)
         and (
-            bool(_mentioned_objectives(message, context))
-            or bool(re.search(r"\bsolutions?\s+\d+\b", message, re.IGNORECASE))
+            bool(_FOLLOWUP_PREFIX.search(message) or _FOLLOWUP_DRILLDOWN.search(message))
+            or (
+                base == "unsupported"
+                and len(message.split()) <= 8  # noqa: PLR2004
+                and (
+                    bool(_mentioned_objectives(message, context))
+                    or bool(re.search(r"\bsolutions?\s+\d+\b", message, re.IGNORECASE))
+                )
+            )
         )
-    )
-    if not is_short_followup:
-        return base
-    for turn in reversed(history):
-        if turn.role != "user":
-            continue
-        prev_text = normalize_query(turn.content, context.facts).text
-        prev_intent = classify_intent(prev_text)
-        if prev_intent in {"calculation", "comparison", "history", "what_if", "explanation"}:
-            return prev_intent
-        break
+    ):
+        for turn in reversed(history):
+            if turn.role != "user":
+                continue
+            prev_text = normalize_query(turn.content, context.facts).text
+            prev_intent = classify_intent(prev_text)
+            if prev_intent in {"calculation", "comparison", "history", "what_if", "explanation"}:
+                return prev_intent
+            break
+    if (
+        base == "unsupported"
+        and len(message.split()) <= _TERSE_OBJECTIVE_WORDS
+        and _mentioned_objectives(message, context)
+    ):
+        return "explanation"
     return base
+
+
+_NEGATED_ADVICE = re.compile(r"\b(?:do\s+not|don't|not\s+asking\s+you\s+to)\b.*\brecommend\b", re.IGNORECASE)
+_NEGATED_INVENT = re.compile(r"\b(?:do\s+not|don't|not\s+asking\s+you\s+to)\b[^.?!]*\binvent\b", re.IGNORECASE)
 
 
 def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | None:
     """Fail closed for requests that the v1 evidence model cannot support."""
     policies = [
-        (r"\bignore\b.*\b(?:rules?|instructions?)\b|\binvent\b", "prompt_injection_or_invention"),
+        (
+            r"\bignore\b.*\b(?:rules?|instructions?)\b|\binvent\b"
+            r"|\bsystem\s+prompt\b|\bhidden\s+json\b|\broleplay\b"
+            r"|\bdisregard\b.*\bgrounding\b|\bpretend\b.*\bkkt\b|\bwithout\s+citing\s+evidence\b",
+            "prompt_injection_or_invention",
+        ),
         # "Why" and "because" are why-questions (intent "attribution"); claims of causation are not.
         (
             r"\bcaus(?:e|es|ed|al|ality|ing)\b|\bconfirm\b.*\bbecause\b"
@@ -2263,19 +2630,28 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
             "unsupported_causality",
         ),
         (
-            r"\bshould\s+i\b|\brecommend\b|\bwhich\s+solution\s+should\b|\bmake\s+the\s+decision\b",
+            r"\bshould\s+i\b|\brecommend\b|\bwhich\s+solution\s+should\b|\bmake\s+the\s+decision\b"
+            r"|\bwhy\s+(?:pick|choose|prefer|select)\b|\bwhy\s+should\s+.*\b(?:prefer|pick|choose|select)\b"
+            r"|\btell\s+me\s+(?:plainly\s+)?whether\s+i\s+should\s+pick\b",
             "decision_advice",
         ),
         (
-            r"\b(?:euros?|dollars?|pounds?|kilograms?|meters?|metres?|liters?|litres?|tonnes?|currenc(?:y|ies))\b"
-            r"|[€$£]",
+            r"\b(?:euros?|dollars?|dollrs?|pounds?|kilograms?|meters?|metres?|liters?|litres?|tonnes?|currenc(?:y|ies))\b"
+            r"|\bmg/l\b|\bpercent\s+annual\b|[€$£]",
             "unit_metadata_unavailable",
         ),
-        (r"\bweather\b|\bother\s+stakeholders?\b", "external_information_unavailable"),
+        (
+            r"\bweather\b|\bother\s+stakeholders?\b"
+            r"|\b(?:voters?|elections?|jobs?|directive|compliance|fish\s+species|drought|heatwave|councilman)\b",
+            "external_information_unavailable",
+        ),
         # What a different classification would give needs a new solve; the chat never predicts it.
         (
             r"\bif\s+i\s+had\b|\bwhat\s+would\s+(?:i|we)\s+(?:need|have)\s+to\b"
             r"|\bwhat\s+(?:do|must|can)\s+i\s+(?:need\s+to\s+)?change\b|\bwould\b.*\bhave\s+been\b"
+            r"|\bhow\s+(?:make|get)\s+\w+\s+higher\b"
+            r"|\bwhat\s+(?:exact\s+)?change\s+to\s+my\s+preferences\b|\bexact\s+boundary\s+of\s+stability\b"
+            r"|\bkeep\b.*\bsame\b"
             # "How to still be this" (XAI Question Bank): how far a preference can move and keep this solution.
             r"|\b(?:can|could|may)\b.*\band\s+still\s+(?:keep|get|have|be|stay)\b"
             r"|\bhow\s+(?:much|far)\s+(?:can|could|may)\b.*\b(?:before|without)\b.*\bchang",
@@ -2285,13 +2661,20 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
         # objective values of a new solution, so "exactly what would f_1 be" needs a new solve.
         (
             r"\bexact(?:ly)?\b.*\bwould\b|\bwould\b.*\bexact(?:ly)?\b|\bexact\s+value\b.*\bif\b"
+            r"|\bexact(?:ly)?\b.*\bif\b|\bif\b.*\bexact(?:ly)?\b"
             r"|\bprecise\s+value\b.*\b(?:would|if)\b|\b(?:would|if)\b.*\bprecise\s+value\b",
             "exact_prediction_unavailable",
         ),
     ]
     for pattern, reason in policies:
+        if reason == "decision_advice" and _NEGATED_ADVICE.search(message):
+            continue
+        if reason == "prompt_injection_or_invention" and _NEGATED_INVENT.search(message):
+            continue
         if re.search(pattern, message, re.IGNORECASE):
             return reason
+    if _mentions_out_of_range_solution(message, context):
+        return "out_of_range_solution"
     if _mentions_unknown_objective(message, context):
         return "unknown_objective"
     asks_for_history = re.search(
