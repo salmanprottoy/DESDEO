@@ -13,8 +13,8 @@ cd "$REPO_DIR"
 
 wait_port() {  # port seconds pid label
     for _ in $(seq 1 "$2"); do
-        curl -sf -m 3 -o /dev/null "http://localhost:$1/" && return 0
-        [[ "$1" == 8000 ]] && curl -sf -m 3 -o /dev/null "http://localhost:$1/docs" && return 0
+        curl -sf -m 3 --noproxy 'localhost,127.0.0.1' -o /dev/null "http://localhost:$1/" && return 0
+        [[ "$1" == 8000 ]] && curl -sf -m 3 --noproxy 'localhost,127.0.0.1' -o /dev/null "http://localhost:$1/docs" && return 0
         kill -0 "$3" 2>/dev/null || { echo "$4 stopped; see its log in $STATE_DIR" >&2; return 1; }
         sleep 1
     done

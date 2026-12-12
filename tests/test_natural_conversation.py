@@ -476,3 +476,66 @@ def test_step_advisor_handles_multisentence_and_signed_shorthand() -> None:
     )
     assert inactive_multi.status == "abstained"
     assert inactive_multi.reason == "inactive_or_degenerate_objective"
+
+
+def test_unknown_objective_omits_variables_and_action_resolves_natural_names() -> None:
+    """Decision variables are omitted from objective labels, and NL action commands get Draft Moves."""
+    ctx_with_vars = EvidenceContext(
+        state_id=5,
+        user_id=1,
+        session_id=1,
+        problem_id=1,
+        facts=[
+            *_CONTEXT.facts,
+            EvidenceFact(
+                evidence_id="var-bod",
+                kind="variable_value",
+                value={"symbol": "bod", "name": "bod", "value": 0.4},
+                source={"state_id": 5, "solution_index": 0, "field": "variable"},
+            ),
+            EvidenceFact(
+                evidence_id="var-do",
+                kind="variable_value",
+                value={"symbol": "do", "name": "do", "value": 0.6},
+                source={"state_id": 5, "solution_index": 0, "field": "variable"},
+            ),
+            EvidenceFact(
+                evidence_id="var-alpha",
+                kind="variable_value",
+                value={"symbol": "alpha", "name": "alpha", "value": 0.2},
+                source={"state_id": 5, "solution_index": 0, "field": "variable"},
+            ),
+        ],
+    )
+    labels = human_labels_from(ctx_with_vars.facts)
+    assert "bod" not in labels
+    assert "do" not in labels
+    assert "alpha" not in labels
+
+    service = GroundedChatService(client=None, mode="prose")
+    unknown = service.respond("What is f_5?", context=ctx_with_vars, profile=None, focus_solution_index=0)
+    assert unknown.status == "abstained" and unknown.reason == "unknown_objective"
+    lowered = unknown.answer.answer.lower()
+    assert "bod" not in lowered and "do" not in lowered and "alpha" not in lowered
+
+    nl_action = service.respond(
+        "Please raise city water quality by 0.02 and solve again",
+        context=ctx_with_vars,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert nl_action.status == "blocked" and nl_action.intent == "action"
+    assert nl_action.answer.claims == []
+    assert nl_action.presentation is not None and nl_action.presentation.draft_move is not None
+    assert nl_action.presentation.draft_move.target_symbol == "f_1"
+    assert any(res.symbol == "f_1" for res in nl_action.objective_resolutions)
+    assert nl_action.normalized_message is not None and "WQCity" in nl_action.normalized_message
+
+    ambig_action = service.respond(
+        "Please raise water quality by 0.02 and solve again",
+        context=ctx_with_vars,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert ambig_action.status == "blocked" and ambig_action.intent == "action"
+    assert ambig_action.presentation is None or ambig_action.presentation.draft_move is None

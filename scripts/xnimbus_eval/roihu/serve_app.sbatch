@@ -92,7 +92,7 @@ wait_for() {  # label url seconds pid [curl args...]
     shift 4
     for _ in $(seq 1 "$seconds"); do
         kill -0 "$pid" 2>/dev/null || { echo "$label stopped while starting" >&2; return 1; }
-        curl -sf -m 5 "$@" "$url" >/dev/null && { echo "$label ready $(date -Is)"; return 0; }
+        curl -sf -m 5 --noproxy 'localhost,127.0.0.1' "$@" "$url" >/dev/null && { echo "$label ready $(date -Is)"; return 0; }
         sleep 1
     done
     echo "$label did not start in $seconds s" >&2
@@ -112,7 +112,7 @@ export HF_HOME=$SCRATCH_DIR/hf-cache HF_HUB_OFFLINE=1
 # on 127.0.0.1 only; the API calls these endpoints with the same key.
 export VLLM_SERVER_DEV_MODE=1
 vllm_call() {  # method url
-    curl -sf -m 300 -X "$1" -H "Authorization: Bearer $VLLM_API_KEY" "$2"
+    curl -sf -m 300 --noproxy 'localhost,127.0.0.1' -X "$1" -H "Authorization: Bearer $VLLM_API_KEY" "$2"
 }
 names=() endpoints=()
 port=$VLLM_PORT
@@ -178,7 +178,7 @@ pids+=("$webui_pid")
 wait_for "web UI" "http://127.0.0.1:$UI_PORT/" 180 "$webui_pid" || { tail -40 "$RUN_DIR/webui.log"; exit 1; }
 
 # 4. End to end on the node: log in through the web UI's proxy and get a model answer.
-curl -sf -m 30 -o /dev/null "http://127.0.0.1:$UI_PORT/api/login" \
+curl -sf -m 30 --noproxy 'localhost,127.0.0.1' -o /dev/null "http://127.0.0.1:$UI_PORT/api/login" \
     --data-urlencode "username=analyst" --data-urlencode "password=$TEST_USER_ANALYST_PASSWORD" \
     || { echo "Login through the web UI failed" >&2; tail -40 "$RUN_DIR/api.log"; exit 1; }
 # Each model in turn: wake it alone, ask it, sleep it again; then wake the default model.
@@ -187,7 +187,7 @@ for endpoint in "${endpoints[@]}"; do
     root=${endpoint#*=}
     root=${root%/v1}
     vllm_call POST "$root/wake_up" >/dev/null || { echo "Model $name did not wake up" >&2; exit 1; }
-    curl -sf -m 120 "${endpoint#*=}/chat/completions" -H "Authorization: Bearer $VLLM_API_KEY" \
+    curl -sf -m 120 --noproxy 'localhost,127.0.0.1' "${endpoint#*=}/chat/completions" -H "Authorization: Bearer $VLLM_API_KEY" \
         -H "Content-Type: application/json" \
         -d "{\"model\":\"$name\",\"temperature\":0,\"max_tokens\":20,\"chat_template_kwargs\":{\"enable_thinking\":false},\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" \
         >/dev/null || { echo "Model $name did not answer" >&2; exit 1; }

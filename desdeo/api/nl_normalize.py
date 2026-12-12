@@ -639,6 +639,11 @@ def human_objective_label(symbol: str, name: str) -> str:
     return " ".join(expanded)
 
 
+_OBJECTIVE_SYMBOL_KINDS = frozenset(
+    {"objective_value", "tradeoff", "comparison", "lagrange_multiplier", "active_objective"}
+)
+
+
 def human_labels_from(facts: Iterable[EvidenceFact]) -> dict[str, str]:
     """Map every objective symbol in ``facts`` to a plain-English display label."""
     raw_names: dict[str, str] = {}
@@ -652,10 +657,11 @@ def human_labels_from(facts: Iterable[EvidenceFact]) -> dict[str, str]:
         elif isinstance(v.get("objective_names"), dict):
             for sym, name in v["objective_names"].items():
                 raw_names.setdefault(str(sym), str(name))
-        for prefix in ("", "row_", "column_"):
-            sym, name = v.get(f"{prefix}symbol"), v.get(f"{prefix}name")
-            if isinstance(sym, str) and isinstance(name, str) and name:
-                raw_names.setdefault(sym, name)
+        if fact.kind in _OBJECTIVE_SYMBOL_KINDS:
+            for prefix in ("", "row_", "column_"):
+                sym, name = v.get(f"{prefix}symbol"), v.get(f"{prefix}name")
+                if isinstance(sym, str) and isinstance(name, str) and name:
+                    raw_names.setdefault(sym, name)
     return {sym: human_objective_label(sym, name) for sym, name in raw_names.items()}
 
 

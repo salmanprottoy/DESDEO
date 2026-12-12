@@ -132,7 +132,8 @@ SYSTEM_INSTRUCTION = (
     "A fact claim's claim_type must exactly match every cited fact kind: preference facts require preference, "
     "problem_context facts require problem_context, and comparison facts require comparison. "
     "Ideal and nadir values, objective names, and maximize/minimize directions are problem_context facts; "
-    "objective_value is only the computed value of an objective in a solution. "
+    "objective_value is only the computed value of an objective in a solution; "
+    "variable_value is only for decision variable/input values, never for objective values or ideal/nadir ranges. "
     "Answer only from the supplied evidence JSON. "
     "Do not do your own arithmetic, recommend solutions or preferences, or claim optimality. Give reasons only in "
     "attribution claims that cite server-computed reason facts; never state real-world causes or predict new "
@@ -399,19 +400,21 @@ class GroundedChatService:
             focus_solution_index=focus_solution_index,
         )
         draft_move = outcome.presentation.draft_move if outcome.presentation is not None else None
+        final_resolutions = objective_resolutions or outcome.objective_resolutions
+        final_normalized = outcome.normalized_message or message
         presentation = outcome.presentation or build_presentation(
             cited_evidence_ids=outcome.cited_evidence_ids,
             context=context,
             draft_move=draft_move,
-            objective_resolutions=objective_resolutions,
+            objective_resolutions=final_resolutions,
             focus_solution_index=focus_solution_index,
         )
-        if presentation is not None and objective_resolutions and not presentation.objective_resolutions:
-            presentation = presentation.model_copy(update={"objective_resolutions": objective_resolutions})
+        if presentation is not None and final_resolutions and not presentation.objective_resolutions:
+            presentation = presentation.model_copy(update={"objective_resolutions": final_resolutions})
         return outcome.model_copy(
             update={
-                "objective_resolutions": objective_resolutions,
-                "normalized_message": message,
+                "objective_resolutions": final_resolutions,
+                "normalized_message": final_normalized,
                 "typo_corrections": typo_corrections,
                 "presentation": presentation,
             }
@@ -1534,11 +1537,19 @@ def _action_guidance_outcome(
     labels = list(human_labels_from(context.facts).values()) if context is not None else []
     example = labels[0] if labels else "an objective"
 
+    action_msg = message
+    action_resolutions: list[ObjectiveResolution] = []
+    if context is not None:
+        normalized_action = normalize_query(message, context.facts)
+        if not normalized_action.ambiguities:
+            action_msg = normalized_action.text
+            action_resolutions = normalized_action.resolutions
+
     if (
         context is not None
         and _SOLVE_PREF_ACTION.search(message)
-        and _mentioned_objectives(message, context)
-        and (step_result := _probe_action_step(message, context, focus_solution_index)) is not None
+        and _mentioned_objectives(action_msg, context)
+        and (step_result := _probe_action_step(action_msg, context, focus_solution_index)) is not None
     ):
         if step_result.move is not None:
             move = step_result.move
@@ -1556,10 +1567,13 @@ def _action_guidance_outcome(
                 intent="action",
                 reason=reason,
                 cited_evidence_ids=move.cited_evidence_ids,
+                objective_resolutions=action_resolutions,
+                normalized_message=action_msg,
                 presentation=build_presentation(
                     cited_evidence_ids=move.cited_evidence_ids,
                     context=context,
                     draft_move=move,
+                    objective_resolutions=action_resolutions,
                 ),
             )
         text = (
@@ -1576,6 +1590,8 @@ def _action_guidance_outcome(
             intent="action",
             reason=reason,
             cited_evidence_ids=step_result.cited_evidence_ids,
+            objective_resolutions=action_resolutions,
+            normalized_message=action_msg,
         )
 
     if _SAVE_ACTION.search(message) and not _SOLVE_PREF_ACTION.search(message):

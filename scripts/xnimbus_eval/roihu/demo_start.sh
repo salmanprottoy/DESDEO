@@ -59,7 +59,7 @@ EOF
 }
 
 chat_check() {  # base_url api_key model_id [extra json] -> prints the answer, fails on error
-    curl -sf -m 120 "$1/chat/completions" -H "Authorization: Bearer $2" -H "Content-Type: application/json" \
+    curl -sf -m 120 --noproxy 'localhost,127.0.0.1' "$1/chat/completions" -H "Authorization: Bearer $2" -H "Content-Type: application/json" \
         -d "{\"model\":\"$3\",\"temperature\":0,\"max_tokens\":20,${4:-}\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" \
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip()[:60])'
 }
@@ -67,7 +67,7 @@ chat_check() {  # base_url api_key model_id [extra json] -> prints the answer, f
 # ---- fallback: local Ollama ---------------------------------------------------------------
 if [[ "${1:-}" == "--local" ]]; then
     command -v ollama >/dev/null || fail "Ollama is not installed." "Install it from https://ollama.com"
-    curl -sf -m 5 http://localhost:11434/api/tags >/dev/null || fail "Ollama is not running." "Open the Ollama app (or run: ollama serve)"
+    curl -sf -m 5 --noproxy 'localhost,127.0.0.1' http://localhost:11434/api/tags >/dev/null || fail "Ollama is not running." "Open the Ollama app (or run: ollama serve)"
     ollama list | awk 'NR>1 {print $1}' | grep -qx "$LOCAL_MODEL" \
         || fail "Ollama model $LOCAL_MODEL is not installed." "Run: ollama pull $LOCAL_MODEL"
     say "Checking a chat reply from $LOCAL_MODEL (first load can take ~30 s)…"
@@ -175,7 +175,7 @@ nohup "${SSH[@]}" -N -o ExitOnForwardFailure=yes -L "$LOCAL_PORT:$endpoint" "$RE
 echo $! >"$STATE_DIR/tunnel"
 if [[ $APP == true ]]; then probe=http://localhost:$LOCAL_PORT/; else probe=http://localhost:$LOCAL_PORT/v1/models; fi
 for _ in $(seq 1 30); do
-    curl -sf -m 10 -H "Authorization: Bearer $key" "$probe" >/dev/null && break
+    curl -sf -m 10 --noproxy 'localhost,127.0.0.1' -H "Authorization: Bearer $key" "$probe" >/dev/null && break
     kill -0 "$(<"$STATE_DIR/tunnel")" 2>/dev/null || fail "The SSH tunnel closed."
     sleep 1
 done
@@ -184,8 +184,8 @@ done
 name=${MODEL%%=*}
 if [[ $APP == true ]]; then
     # The job already got a model answer on the node; here: the web UI and a login through it.
-    curl -sf -m 60 -o /dev/null "http://localhost:$LOCAL_PORT/" || fail "The web UI does not load through the tunnel."
-    curl -sf -m 30 -o /dev/null "http://localhost:$LOCAL_PORT/api/login" --data-urlencode "username=analyst" \
+    curl -sf -m 60 --noproxy 'localhost,127.0.0.1' -o /dev/null "http://localhost:$LOCAL_PORT/" || fail "The web UI does not load through the tunnel."
+    curl -sf -m 30 --noproxy 'localhost,127.0.0.1' -o /dev/null "http://localhost:$LOCAL_PORT/api/login" --data-urlencode "username=analyst" \
         --data-urlencode "password=$(<"$password_file")" || fail "Login through the tunnel failed."
     say "READY. Job $job runs until $(date -v+"${HOURS}"H +%H:%M 2>/dev/null || date -d "+$HOURS hours" +%H:%M)."
     say "Open http://localhost:$LOCAL_PORT  and log in as: analyst / $(<"$password_file")"
