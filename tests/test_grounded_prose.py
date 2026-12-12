@@ -399,3 +399,62 @@ def test_a_sentence_naming_a_unit_the_problem_lacks_is_rejected(text: str, unit:
 def test_sentences_without_units_pass_the_unit_check(text: str) -> None:
     """Plain values, the server's percentages and words one edit from a unit name pass."""
     assert unit_violation(text, _context().facts) is None
+
+
+def test_prose_instructions_warn_against_optimal_solution_and_missing_problem_context() -> None:
+    """Prose prompt warns against writing 'optimal solution' and explains how to cite ideal/nadir numbers."""
+    prompt = build_prompt(
+        "Explain solution 1 in plain language",
+        context=_context(),
+        intent="explanation",
+        focus_solution_index=0,
+        mode="prose",
+    )
+
+    assert "problem_context" in prompt
+    assert "optimal solution" in prompt
+    assert "role='interpretation'" in prompt
+
+
+def test_partial_prose_answer_repairs_into_verified_on_second_attempt() -> None:
+    """A trimmed partial prose answer triggers 1 bounded repair attempt and becomes verified when fixed."""
+    attempt1 = _answer(
+        _claim("RFish is 7.02, below its ideal of 7.50.", [F3], claim_type="objective_value", role="fact"),
+        _claim("WQBorder is 2.96.", [F2], claim_type="objective_value", role="fact"),
+    )
+    attempt2 = _answer(
+        _claim(
+            "RFish is 7.02, below its ideal of 7.50.",
+            [F3, PROBLEM],
+            claim_type="objective_value",
+            role="interpretation",
+        ),
+        _claim("WQBorder is 2.96.", [F2], claim_type="objective_value", role="fact"),
+    )
+    client = _Client(attempt1, attempt2)
+
+    outcome = _respond(client, "Explain solution 2 in plain language")
+
+    assert outcome.status == "verified"
+    assert outcome.attempts == 2
+    assert len(client.prompts) == 2
+    assert "unsupported numbers" in client.prompts[1]
+    assert "7.50" in outcome.answer.answer
+
+
+def test_partial_prose_repair_preserves_attempt1_when_attempt2_fails() -> None:
+    """If the second attempt fails verification, the valid partial prose from attempt 1 is preserved."""
+    kept_border = _claim("WQBorder is 2.96.", [F2], claim_type="objective_value", role="fact")
+    attempt1 = _answer(
+        _claim("RFish is 7.02, below its ideal of 7.50.", [F3], claim_type="objective_value", role="fact"),
+        kept_border,
+    )
+    attempt2 = _answer(_claim("You should pick solution 2 because RFish is 999.", [F3]))
+    client = _Client(attempt1, attempt2)
+
+    outcome = _respond(client, "Explain solution 2 in plain language")
+
+    assert outcome.status == "partial"
+    assert outcome.attempts == 2
+    assert kept_border["text"] in outcome.answer.answer
+    assert outcome.verifier_reasons

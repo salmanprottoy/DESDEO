@@ -13,6 +13,7 @@ import math
 import re
 import time
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -307,6 +308,86 @@ class GroundedLLMClient(Protocol):
         """Generate one schema-valid candidate answer."""
 
 
+@dataclass(frozen=True)
+class _GenerationScope:
+    """Turn-scoped generation inputs bundled to keep helper signatures compact."""
+
+    context: EvidenceContext
+    model_context: EvidenceContext
+    intent: Intent
+    message: str
+    focus_solution_index: int | None
+
+
+@dataclass
+class _GenerationAudit:
+    """Mutable audit counters accumulated across bounded repair attempts."""
+
+    model_answers: list[GroundedAnswer] = field(default_factory=list)
+    verifier_reasons: list[str] = field(default_factory=list)
+    attempts: int = 0
+    total_latency: int = 0
+    token_usage: dict[str, Any] = field(default_factory=dict)
+    provider_error: str | None = None
+
+
+def _partial_repair_prompt(dropped_reasons: Sequence[str], base_prompt: str) -> str:
+    joined = "; ".join(dropped_reasons)
+    return (
+        "Some claims in your previous answer were trimmed by the deterministic verifier: "
+        + joined
+        + " Return a corrected JSON answer fixing those claims (use role='interpretation' when combining "
+        "objective values with ideal/nadir limits and cite problem_context, and avoid calling any solution "
+        "'optimal' or 'best').\n\n" + base_prompt
+    )
+
+
+def _with_best_partial_audit(
+    best_partial: ChatOutcome,
+    audit: _GenerationAudit,
+    *,
+    latency_override: int | None = None,
+) -> ChatOutcome:
+    return best_partial.model_copy(
+        update={
+            "model_answers": audit.model_answers,
+            "verifier_reasons": audit.verifier_reasons,
+            "attempts": audit.attempts,
+            "latency_ms": latency_override
+            if latency_override is not None
+            else (audit.total_latency or best_partial.latency_ms),
+            "token_usage": audit.token_usage or best_partial.token_usage,
+            "provider_error": audit.provider_error is not None,
+        }
+    )
+
+
+def _insufficient_outcome(
+    scope: _GenerationScope,
+    model_answer: GroundedAnswer,
+    audit: _GenerationAudit,
+    best_partial: ChatOutcome | None,
+) -> ChatOutcome:
+    if best_partial is not None:
+        return _with_best_partial_audit(best_partial, audit)
+    fallback = _fallback_outcome(
+        scope.context,
+        message=scope.message,
+        intent=scope.intent,
+        focus_solution_index=scope.focus_solution_index,
+        reason="Model reported insufficient evidence.",
+    )
+    if fallback.status == "rejected":
+        fallback.status = "abstained"
+    fallback.model_answer = model_answer
+    fallback.model_answers = audit.model_answers
+    fallback.verifier_reasons = audit.verifier_reasons
+    fallback.attempts = audit.attempts
+    fallback.latency_ms = audit.total_latency
+    fallback.token_usage = audit.token_usage
+    return fallback
+
+
 class GroundedChatService:
     """Apply policy, bounded repair, and deterministic rendering around a provider."""
 
@@ -561,6 +642,47 @@ class GroundedChatService:
             "latency_ms": generation.latency_ms,
         }
 
+    def _build_accepted_outcome(
+        self,
+        scope: _GenerationScope,
+        model_answer: GroundedAnswer,
+        candidate: GroundedAnswer,
+        verification: VerificationResult,
+    ) -> ChatOutcome:
+        if self._mode == "prose":
+            complete = _kept_claims_still_answer(
+                candidate,
+                verification.kept_claim_indices,
+                scope.model_context,
+                intent=scope.intent,
+                question=scope.message,
+            )
+            candidate = _keep_claims(candidate, verification.kept_claim_indices, complete=complete)
+            trusted_answer = render_prose_answer(
+                candidate,
+                intent=scope.intent,
+                context=scope.context,
+                focus_solution_index=scope.focus_solution_index,
+                message=scope.message,
+            )
+        else:
+            trusted_answer = render_verified_answer(candidate, scope.model_context, intent=scope.intent)
+        computed_abstention = _cites_unavailable_explanation(
+            verification, scope.model_context, answer=candidate, intent=scope.intent
+        )
+        if computed_abstention:
+            trusted_answer = trusted_answer.model_copy(update={"uncertainty": "insufficient"})
+            status: ChatStatus = "abstained"
+        else:
+            status = "verified" if candidate.uncertainty == "none" else "partial"
+        return ChatOutcome(
+            answer=trusted_answer,
+            status=status,
+            intent=scope.intent,
+            cited_evidence_ids=verification.cited_evidence_ids,
+            model_answer=model_answer,
+        )
+
     def _generate(
         self,
         message: str,
@@ -594,47 +716,37 @@ class GroundedChatService:
                 )
             }
         )
+        scope = _GenerationScope(
+            context=context,
+            model_context=model_context,
+            intent=intent,
+            message=message,
+            focus_solution_index=focus_solution_index,
+        )
         prompt = base_prompt
         schema_kwargs: dict[str, Any] = {}
         if self._evidence_schema and getattr(self._client, "supports_answer_schema", False):
             turn_schema = answer_schema(model_context.facts, allow_attribution=model_writes_reasons)
             schema_kwargs = {"answer_schema": turn_schema} if turn_schema is not None else {}
-        model_answers: list[GroundedAnswer] = []
-        verifier_reasons: list[str] = []
-        total_latency = 0
-        token_usage: dict[str, Any] = {}
-        provider_error: str | None = None
+        audit = _GenerationAudit()
+        best_partial: ChatOutcome | None = None
 
         for attempt in range(1, MAX_GENERATION_ATTEMPTS + 1):
+            audit.attempts = attempt
             try:
                 generation = self._client.generate(prompt=prompt, profile=profile, **schema_kwargs)
             except ProviderResponseError as error:
-                provider_error = str(error)
+                audit.provider_error = str(error)
                 if attempt < MAX_GENERATION_ATTEMPTS:
                     continue
                 break
 
-            total_latency += generation.latency_ms
-            token_usage = generation.token_usage
+            audit.total_latency += generation.latency_ms
+            audit.token_usage = generation.token_usage
             model_answer = generation.answer
-            model_answers.append(model_answer)
+            audit.model_answers.append(model_answer)
             if model_answer.uncertainty == "insufficient" and not model_answer.claims:
-                fallback = _fallback_outcome(
-                    context,
-                    message=message,
-                    intent=intent,
-                    focus_solution_index=focus_solution_index,
-                    reason="Model reported insufficient evidence.",
-                )
-                if fallback.status == "rejected":
-                    fallback.status = "abstained"
-                fallback.model_answer = model_answer
-                fallback.model_answers = model_answers
-                fallback.verifier_reasons = verifier_reasons
-                fallback.attempts = attempt
-                fallback.latency_ms = total_latency
-                fallback.token_usage = token_usage
-                return fallback
+                return _insufficient_outcome(scope, model_answer, audit, best_partial)
             # Small models often label grounded claims "insufficient". Such claims are verified like any other
             # answer, but can at most produce a partial answer; the raw label stays in the audit log.
             candidate = (
@@ -651,47 +763,28 @@ class GroundedChatService:
                 candidate, model_context, intent=intent, question=message, mode=self._mode
             )
             if verification.accepted:
-                verifier_reasons.extend(verification.dropped_reasons)
-                if self._mode == "prose":
-                    candidate = _keep_claims(
-                        candidate,
-                        verification.kept_claim_indices,
-                        complete=_kept_claims_still_answer(
-                            candidate, verification.kept_claim_indices, model_context, intent=intent, question=message
-                        ),
-                    )
-                    trusted_answer = render_prose_answer(
-                        candidate,
-                        intent=intent,
-                        context=context,
-                        focus_solution_index=focus_solution_index,
-                        message=message,
-                    )
-                else:
-                    trusted_answer = render_verified_answer(candidate, model_context, intent=intent)
-                computed_abstention = _cites_unavailable_explanation(
-                    verification, model_context, answer=candidate, intent=intent
+                audit.verifier_reasons.extend(verification.dropped_reasons)
+                accepted = self._build_accepted_outcome(scope, model_answer, candidate, verification)
+                if (
+                    self._mode == "prose"
+                    and accepted.status == "partial"
+                    and verification.dropped_reasons
+                    and attempt < MAX_GENERATION_ATTEMPTS
+                ):
+                    best_partial = accepted
+                    prompt = _partial_repair_prompt(verification.dropped_reasons, base_prompt)
+                    continue
+                chosen = (
+                    best_partial
+                    if best_partial is not None
+                    and accepted.status != "verified"
+                    and len(accepted.answer.claims) <= len(best_partial.answer.claims)
+                    else accepted
                 )
-                if computed_abstention:
-                    trusted_answer = trusted_answer.model_copy(update={"uncertainty": "insufficient"})
-                    status: ChatStatus = "abstained"
-                else:
-                    status = "verified" if candidate.uncertainty == "none" else "partial"
-                return ChatOutcome(
-                    answer=trusted_answer,
-                    status=status,
-                    intent=intent,
-                    cited_evidence_ids=verification.cited_evidence_ids,
-                    model_answer=model_answer,
-                    model_answers=model_answers,
-                    verifier_reasons=verifier_reasons,
-                    attempts=attempt,
-                    latency_ms=total_latency,
-                    token_usage=token_usage,
-                )
+                return _with_best_partial_audit(chosen, audit, latency_override=audit.total_latency)
 
             reason = verification.reason or "Answer failed verification."
-            verifier_reasons.append(reason)
+            audit.verifier_reasons.append(reason)
             prompt = (
                 "The previous candidate was rejected by the deterministic verifier: "
                 + reason
@@ -699,7 +792,12 @@ class GroundedChatService:
                 + base_prompt
             )
 
-        reason = provider_error or (verifier_reasons[-1] if verifier_reasons else "Provider unavailable.")
+        if best_partial is not None:
+            return _with_best_partial_audit(best_partial, audit)
+
+        reason = audit.provider_error or (
+            audit.verifier_reasons[-1] if audit.verifier_reasons else "Provider unavailable."
+        )
         fallback = _fallback_outcome(
             context,
             message=message,
@@ -707,13 +805,13 @@ class GroundedChatService:
             focus_solution_index=focus_solution_index,
             reason=reason,
         )
-        fallback.model_answer = model_answers[-1] if model_answers else None
-        fallback.model_answers = model_answers
-        fallback.verifier_reasons = verifier_reasons
+        fallback.model_answer = audit.model_answers[-1] if audit.model_answers else None
+        fallback.model_answers = audit.model_answers
+        fallback.verifier_reasons = audit.verifier_reasons
         fallback.attempts = MAX_GENERATION_ATTEMPTS
-        fallback.latency_ms = total_latency or None
-        fallback.token_usage = token_usage
-        fallback.provider_error = provider_error is not None
+        fallback.latency_ms = audit.total_latency or None
+        fallback.token_usage = audit.token_usage
+        fallback.provider_error = audit.provider_error is not None
         return fallback
 
     def _select_reasons(
@@ -2309,11 +2407,15 @@ def _prose_instructions(facts: Sequence[EvidenceFact]) -> str:
         + display_hint
         + ROLE_RULES
         + " A fact or interpretation claim may only contain numbers from the evidence it cites or from the "
-        "helper values listed under an evidence id it cites; round them sensibly. An interpretation or guidance "
-        "claim's claim_type must match at least one cited fact kind; a claim that combines evidence kinds (for "
-        "example a value with its ideal and nadir) must use role interpretation. A helper position says whether a "
-        "value is nearer its nadir (worst) or nearer its ideal (best); never contradict it. Claims that fail these "
-        "checks are removed.\n"
+        "helper values listed under an evidence id it cites; round them sensibly. A role='fact' claim with "
+        "claim_type='objective_value' may only quote the solution's objective value(s) — never ideal or nadir "
+        "numbers. If a sentence quotes an objective's ideal or nadir number alongside its solution value, it must "
+        "use role='interpretation' and cite problem_context in evidence_ids (or state ideal/nadir in a separate "
+        "problem_context fact claim). When describing solver_status, say the solver converged or succeeded — never "
+        "write 'optimal solution' or 'best solution' even if the raw solver status says 'Optimal Solution Found'. "
+        "An interpretation or guidance claim's claim_type must match at least one cited fact kind. A helper "
+        "position says whether a value is nearer its nadir (worst) or nearer its ideal (best); never contradict it. "
+        "Claims that fail these checks are removed.\n"
         "What each evidence kind means:\n" + glossary
     )
 
