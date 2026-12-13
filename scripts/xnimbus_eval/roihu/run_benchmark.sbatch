@@ -33,6 +33,7 @@ REASON_SELECTION=${REASON_SELECTION:-0}  # 1: models choose among server-written
 INTENT_CHECK=${INTENT_CHECK:-0}  # 1: models label each question before answering it
 EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1}  # 0: no per-turn schema of allowed evidence ids and claim types
 BENCHMARK=${BENCHMARK:-}  # benchmark file relative to CODE_DIR; empty: the default (v6)
+ABLATIONS=${ABLATIONS:-}  # optional colon-separated list of G0..G4 ablation levels to run per model
 SCRATCH_HF_HOME=${SCRATCH_HF_HOME:-$SCRATCH_DIR/hf-cache}
 LOCAL_HF_HOME=$TMPDIR/hf-cache
 PY=$CODE_DIR/.venv/bin/python
@@ -132,16 +133,30 @@ PY
         tail -40 "$OUT_DIR/vllm-$name.log" >&2 || true
     else
         echo "server ready $(date -Is)"
-        XNIMBUS_LOCAL_MODELS=$name "$PY" "$CODE_DIR/scripts/xnimbus_eval/run_benchmark.py" \
-            --providers local \
-            --repetitions "$REPETITIONS" \
-            --explanation-mode "$EXPLANATION_MODE" \
-            $([[ "$MODEL_REASONS" == 1 ]] && echo --model-reasons) \
-            $([[ "$REASON_SELECTION" == 1 ]] && echo --reason-selection) \
-            $([[ "$INTENT_CHECK" == 1 ]] && echo --intent-check) \
-            $([[ "$EVIDENCE_SCHEMA" == 0 ]] && echo --no-evidence-schema || echo --evidence-schema) \
-            $([[ -n "$BENCHMARK" ]] && echo --benchmark "$CODE_DIR/$BENCHMARK") \
-            --out-dir "$OUT_DIR/$name" || echo "benchmark failed for $name" >&2
+        run_one() {
+            local abl=${1:-}
+            XNIMBUS_LOCAL_MODELS=$name "$PY" "$CODE_DIR/scripts/xnimbus_eval/run_benchmark.py" \
+                --providers local \
+                --repetitions "$REPETITIONS" \
+                --explanation-mode "$EXPLANATION_MODE" \
+                $([[ -n "$abl" ]] && echo --ablation "$abl") \
+                $([[ "$MODEL_REASONS" == 1 ]] && echo --model-reasons) \
+                $([[ "$REASON_SELECTION" == 1 ]] && echo --reason-selection) \
+                $([[ "$INTENT_CHECK" == 1 ]] && echo --intent-check) \
+                $([[ "$EVIDENCE_SCHEMA" == 0 ]] && echo --no-evidence-schema || echo --evidence-schema) \
+                $([[ -n "$BENCHMARK" ]] && echo --benchmark "$CODE_DIR/$BENCHMARK") \
+                --out-dir "$OUT_DIR/$name" || echo "benchmark failed for $name${abl:+ ($abl)}" >&2
+        }
+        if [[ -n "$ABLATIONS" ]]; then
+            IFS=':' read -r -a ablation_list <<< "$ABLATIONS"
+            for abl in "${ablation_list[@]}"; do
+                [[ -n "$abl" ]] || continue
+                echo "== ablation $abl for $name $(date -Is)"
+                run_one "$abl"
+            done
+        else
+            run_one ""
+        fi
     fi
 
     stop_server

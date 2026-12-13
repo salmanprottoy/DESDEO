@@ -557,6 +557,8 @@ def chat(
         fact_sheet_hash=evidence_hash,
         evidence_count=len(evidence.facts),
         total_turn_ms=_elapsed_ms(turn_started),
+        participant_id=request.participant_id,
+        study_condition=request.study_condition,
     )
     facts_by_id = {fact.evidence_id: fact for fact in evidence.facts}
     cited_evidence = [facts_by_id[evidence_id] for evidence_id in outcome.cited_evidence_ids]

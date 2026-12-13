@@ -159,6 +159,7 @@ def _markdown_report(report: EvaluationReport) -> str:
         "",
         f"Prompt version: `{report.prompt_version}`  ",
         f"Explanation mode: `{report.explanation_mode}`  ",
+        f"Ablation: `{report.ablation or 'default'}`  ",
         f"Model-written why-answers: {report.model_reasons}  ",
         f"Per-turn evidence schema: {report.evidence_schema}  ",
         f"Model-chosen server reasons: {report.reason_selection}  ",
@@ -248,6 +249,12 @@ def main() -> None:
         action="store_true",
         help="let the model label each question before answering it (sets XNIMBUS_CHAT_INTENT_CHECK=1)",
     )
+    parser.add_argument(
+        "--ablation",
+        choices=["G0", "G1", "G2", "G3", "G4"],
+        default=None,
+        help="run Chapter 3 grounding ablation arm G0--G4 (overrides schema/verifier/repair toggles)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="use an always-abstaining fake model")
     parser.add_argument("--min-interval", type=float, default=0.0, help="minimum seconds between provider calls")
     parser.add_argument("--rate-limit-retries", type=int, default=0, help="retries after a per-minute HTTP 429")
@@ -301,23 +308,25 @@ def main() -> None:
         benchmark_version=benchmark.benchmark_version,
         repetitions=args.repetitions,
         mode=args.explanation_mode,
+        ablation=args.ablation,
     )
     report.provenance = started
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    out = args.out_dir / f"{benchmark.benchmark_version}-{stamp}.json"
+    ablation_suffix = f"-{args.ablation}" if args.ablation else ""
+    out = args.out_dir / f"{benchmark.benchmark_version}{ablation_suffix}-{stamp}.json"
     out.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
     markdown_out = out.with_suffix(".md")
     markdown_out.write_text(_markdown_report(report), encoding="utf-8")
 
     width = max(len(name) for name in METRICS)
-    print(f"{'metric':<{width}}  " + "  ".join(f"{model.model_id:>18}" for model in report.models))  # noqa: T201
+    print(f"{'metric':<{width}}  " + "  ".join(f"{model.model_id:>18}" for model in report.models))
     for name in METRICS:
         values = [_format(getattr(model.metrics, name)) for model in report.models]
-        print(f"{name:<{width}}  " + "  ".join(f"{value:>18}" for value in values))  # noqa: T201
-    print(f"\nFull report: {out}")  # noqa: T201
-    print(f"Summary: {markdown_out}")  # noqa: T201
+        print(f"{name:<{width}}  " + "  ".join(f"{value:>18}" for value in values))
+    print(f"\nFull report: {out}")
+    print(f"Summary: {markdown_out}")
 
 
 if __name__ == "__main__":

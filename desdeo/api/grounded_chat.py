@@ -10,6 +10,7 @@ server's deterministic answer is shown instead.
 
 import json
 import math
+import os
 import re
 import time
 from collections.abc import Iterable, Sequence
@@ -105,6 +106,9 @@ ClaimType = Literal[
 ]
 ChatStatus = Literal["verified", "partial", "abstained", "rejected", "blocked", "fallback", "unavailable"]
 DeploymentType = Literal["local", "cloud"]
+AblationLevel = Literal["G0", "G1", "G2", "G3", "G4"]
+
+ABLATION_ENV = "XNIMBUS_CHAT_ABLATION"
 
 ANSWERED_STATUSES: frozenset[str] = frozenset({"verified", "partial", "fallback"})
 MAX_HISTORY_TURNS = 6
@@ -274,6 +278,8 @@ class ChatRequest(BaseModel):
     model_profile_id: str | None = None
     use_model: bool = True
     cloud_consent: bool = False
+    participant_id: str | None = Field(default=None, max_length=64)
+    study_condition: Literal["A", "B"] | None = None
 
 
 class ChatResponse(BaseModel):
@@ -388,10 +394,109 @@ def _insufficient_outcome(
     return fallback
 
 
+@dataclass(frozen=True)
+class AblationConfig:
+    """Pipeline stage toggles defining Chapter 3 grounding ablations G0--G4."""
+
+    level: AblationLevel
+    use_fact_sheet: bool
+    use_scoped_evidence: bool
+    use_evidence_schema: bool
+    use_verifier: bool
+    max_attempts: int
+
+
+_ABLATION_CONFIGS: dict[AblationLevel, AblationConfig] = {
+    "G0": AblationConfig(
+        "G0",
+        use_fact_sheet=False,
+        use_scoped_evidence=False,
+        use_evidence_schema=False,
+        use_verifier=False,
+        max_attempts=1,
+    ),
+    "G1": AblationConfig(
+        "G1",
+        use_fact_sheet=True,
+        use_scoped_evidence=False,
+        use_evidence_schema=True,
+        use_verifier=False,
+        max_attempts=1,
+    ),
+    "G2": AblationConfig(
+        "G2",
+        use_fact_sheet=True,
+        use_scoped_evidence=True,
+        use_evidence_schema=True,
+        use_verifier=False,
+        max_attempts=1,
+    ),
+    "G3": AblationConfig(
+        "G3", use_fact_sheet=True, use_scoped_evidence=True, use_evidence_schema=True, use_verifier=True, max_attempts=1
+    ),
+    "G4": AblationConfig(
+        "G4",
+        use_fact_sheet=True,
+        use_scoped_evidence=True,
+        use_evidence_schema=True,
+        use_verifier=True,
+        max_attempts=MAX_GENERATION_ATTEMPTS,
+    ),
+}
+
+
+def resolve_ablation_config(ablation: AblationLevel | None = None) -> AblationConfig | None:
+    """Resolve an explicit or environment-configured ablation level (G0--G4), or None for default."""
+    raw = ablation if ablation is not None else os.environ.get(ABLATION_ENV, "").strip().upper()
+    if not raw:
+        return None
+    if raw not in _ABLATION_CONFIGS:
+        raise ValueError(f"Unsupported ablation level {raw!r}; expected one of {sorted(_ABLATION_CONFIGS)}.")
+    validated: AblationLevel = raw  # type: ignore[assignment]
+    return _ABLATION_CONFIGS[validated]
+
+
+def _raw_state_prompt(message: str, context: EvidenceContext) -> str:
+    """Serialize raw uncurated state JSON without structured fact-sheet formatting (G0 baseline)."""
+    payload = json.dumps(context.model_dump(mode="json"), sort_keys=True)
+    return (
+        "Answer the user's question about the XNIMBUS session from the raw state JSON below.\n"
+        "Return JSON with fields: answer, claims, uncertainty, follow_up_questions.\n"
+        f"Question: {message}\n"
+        f"Raw state JSON:\n{payload}"
+    )
+
+
+def _unverified_outcome(  # noqa: PLR0913 - bundled outcome audit fields
+    *,
+    intent: Intent,
+    model_answer: GroundedAnswer,
+    model_answers: list[GroundedAnswer],
+    attempts: int,
+    latency_ms: int,
+    token_usage: dict[str, Any],
+) -> ChatOutcome:
+    """Emit raw model output directly without runtime verification (G0--G2 ablation arms)."""
+    abstained = model_answer.uncertainty == "insufficient" and not model_answer.claims
+    status: ChatStatus = "abstained" if abstained else ("verified" if model_answer.uncertainty == "none" else "partial")
+    cited = sorted({eid for claim in model_answer.claims for eid in claim.evidence_ids})
+    return ChatOutcome(
+        answer=model_answer,
+        status=status,
+        intent=intent,
+        cited_evidence_ids=cited,
+        model_answer=model_answer,
+        model_answers=model_answers,
+        attempts=attempts,
+        latency_ms=latency_ms,
+        token_usage=token_usage,
+    )
+
+
 class GroundedChatService:
     """Apply policy, bounded repair, and deterministic rendering around a provider."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - configurable pipeline switches
         self,
         client: GroundedLLMClient | None,
         *,
@@ -400,6 +505,7 @@ class GroundedChatService:
         evidence_schema: bool | None = None,
         reason_selection: bool | None = None,
         intent_check: bool | None = None,
+        ablation: AblationLevel | None = None,
     ):
         """Create a service without owning provider configuration.
 
@@ -415,8 +521,10 @@ class GroundedChatService:
         """
         self._client = client
         self._mode: ExplanationMode = mode
+        self._ablation = resolve_ablation_config(ablation)
         self._model_reasons = configured_model_reasons() if model_reasons is None else model_reasons
-        self._evidence_schema = configured_evidence_schema() if evidence_schema is None else evidence_schema
+        default_schema = configured_evidence_schema() if evidence_schema is None else evidence_schema
+        self._evidence_schema = self._ablation.use_evidence_schema if self._ablation is not None else default_schema
         self._reason_selection = configured_reason_selection() if reason_selection is None else reason_selection
         self._intent_check = configured_intent_check() if intent_check is None else intent_check
 
@@ -555,6 +663,21 @@ class GroundedChatService:
         focus_solution_index: int | None = None,
     ) -> ChatOutcome:
         intent = _effective_intent(message, history, context)
+        if (
+            self._ablation is not None
+            and not self._ablation.use_verifier
+            and self._client is not None
+            and profile is not None
+        ):
+            return self._generate(
+                message,
+                context=context,
+                profile=profile,
+                intent=intent,
+                history=history,
+                focus_solution_index=focus_solution_index,
+                model_writes_reasons=True,
+            )
         # Phase 2: with model reasons enabled, in prose mode the model may write the reasons, checked by the
         # attribution rules, with the server's reasons as fallback. Off by default: the v5 Roihu run showed
         # wrong model-written reasons the verifier then missed (job 3555721).
@@ -683,7 +806,50 @@ class GroundedChatService:
             model_answer=model_answer,
         )
 
-    def _generate(
+    def _prepare_generation_inputs(
+        self,
+        message: str,
+        *,
+        context: EvidenceContext,
+        intent: Intent,
+        history: Sequence[HistoryTurn],
+        focus_solution_index: int | None,
+    ) -> tuple[str, EvidenceContext, bool, int]:
+        ablation = self._ablation
+        use_fact_sheet = ablation is None or ablation.use_fact_sheet
+        use_scoped = ablation is None or ablation.use_scoped_evidence
+        use_verifier = ablation is None or ablation.use_verifier
+        max_attempts = ablation.max_attempts if ablation is not None else MAX_GENERATION_ATTEMPTS
+        model_context = (
+            context
+            if not use_scoped
+            else context.model_copy(
+                update={
+                    "facts": _select_prompt_facts(
+                        context,
+                        intent=intent,
+                        focus_solution_index=focus_solution_index,
+                        message=message,
+                        mode=self._mode,
+                    )
+                }
+            )
+        )
+        base_prompt = (
+            _raw_state_prompt(message, context)
+            if not use_fact_sheet
+            else build_prompt(
+                message,
+                context=context,
+                intent=intent,
+                history=history,
+                focus_solution_index=focus_solution_index,
+                mode=self._mode,
+            )
+        )
+        return base_prompt, model_context, use_verifier, max_attempts
+
+    def _generate(  # noqa: PLR0913 - internal orchestration helper
         self,
         message: str,
         *,
@@ -697,24 +863,12 @@ class GroundedChatService:
         """The model's answer after bounded repair, or the server's fallback."""
         if self._client is None:
             raise RuntimeError("Generation needs a model client.")
-        base_prompt = build_prompt(
+        base_prompt, model_context, use_verifier, max_attempts = self._prepare_generation_inputs(
             message,
             context=context,
             intent=intent,
             history=history,
             focus_solution_index=focus_solution_index,
-            mode=self._mode,
-        )
-        model_context = context.model_copy(
-            update={
-                "facts": _select_prompt_facts(
-                    context,
-                    intent=intent,
-                    focus_solution_index=focus_solution_index,
-                    message=message,
-                    mode=self._mode,
-                )
-            }
         )
         scope = _GenerationScope(
             context=context,
@@ -731,13 +885,13 @@ class GroundedChatService:
         audit = _GenerationAudit()
         best_partial: ChatOutcome | None = None
 
-        for attempt in range(1, MAX_GENERATION_ATTEMPTS + 1):
+        for attempt in range(1, max_attempts + 1):
             audit.attempts = attempt
             try:
                 generation = self._client.generate(prompt=prompt, profile=profile, **schema_kwargs)
             except ProviderResponseError as error:
                 audit.provider_error = str(error)
-                if attempt < MAX_GENERATION_ATTEMPTS:
+                if attempt < max_attempts:
                     continue
                 break
 
@@ -745,6 +899,15 @@ class GroundedChatService:
             audit.token_usage = generation.token_usage
             model_answer = generation.answer
             audit.model_answers.append(model_answer)
+            if not use_verifier:
+                return _unverified_outcome(
+                    intent=intent,
+                    model_answer=model_answer,
+                    model_answers=audit.model_answers,
+                    attempts=attempt,
+                    latency_ms=audit.total_latency,
+                    token_usage=audit.token_usage,
+                )
             if model_answer.uncertainty == "insufficient" and not model_answer.claims:
                 return _insufficient_outcome(scope, model_answer, audit, best_partial)
             # Small models often label grounded claims "insufficient". Such claims are verified like any other
@@ -769,7 +932,7 @@ class GroundedChatService:
                     self._mode == "prose"
                     and accepted.status == "partial"
                     and verification.dropped_reasons
-                    and attempt < MAX_GENERATION_ATTEMPTS
+                    and attempt < max_attempts
                 ):
                     best_partial = accepted
                     prompt = _partial_repair_prompt(verification.dropped_reasons, base_prompt)
@@ -808,7 +971,7 @@ class GroundedChatService:
         fallback.model_answer = audit.model_answers[-1] if audit.model_answers else None
         fallback.model_answers = audit.model_answers
         fallback.verifier_reasons = audit.verifier_reasons
-        fallback.attempts = MAX_GENERATION_ATTEMPTS
+        fallback.attempts = max_attempts
         fallback.latency_ms = audit.total_latency or None
         fallback.token_usage = audit.token_usage
         fallback.provider_error = audit.provider_error is not None

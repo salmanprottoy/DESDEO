@@ -10,8 +10,8 @@
 # changes (override with ALLOW_DIRTY=1 for a pilot). REPETITIONS (default 3) and EXPLANATION_MODE
 # (template or prose, default template), MODEL_REASONS (1: models write why-answers) and EVIDENCE_SCHEMA
 # (default 1; 0 turns off the per-turn schema of allowed evidence ids and claim types) and REASON_SELECTION
-# (1: models choose among server-written why-reasons) and INTENT_CHECK (1: models label each question
-# first) are passed through.
+# (1: models label each question first) and ABLATIONS (colon-separated G0..G4 list, e.g. G0:G1:G2:G3:G4)
+# are passed through.
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -38,12 +38,12 @@ case "${1:-}" in
             *=*) export_arg="ALL,MODELS=$set_or_models" ;;
             *) echo "Use small, large, all or \"name=repo …\"" >&2; exit 2 ;;
         esac
-        export_arg+=",REPETITIONS=${REPETITIONS:-3},EXPLANATION_MODE=${EXPLANATION_MODE:-template},MODEL_REASONS=${MODEL_REASONS:-0},REASON_SELECTION=${REASON_SELECTION:-0},INTENT_CHECK=${INTENT_CHECK:-0},EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1},BENCHMARK=${BENCHMARK:-}"
+        export_arg+=",REPETITIONS=${REPETITIONS:-3},EXPLANATION_MODE=${EXPLANATION_MODE:-template},MODEL_REASONS=${MODEL_REASONS:-0},REASON_SELECTION=${REASON_SELECTION:-0},INTENT_CHECK=${INTENT_CHECK:-0},EVIDENCE_SCHEMA=${EVIDENCE_SCHEMA:-1},BENCHMARK=${BENCHMARK:-},ABLATIONS=${ABLATIONS:-}"
         hours=6
         [[ "$set_or_models" == small ]] || hours=10
         job=$(roihu "cd $CODE_DIR && sbatch --parsable --account=$PROJECT --time=$hours:00:00 \
             --export='$export_arg' scripts/xnimbus_eval/roihu/run_benchmark.sbatch" | tail -1)
-        echo "Submitted benchmark job $job ($set_or_models, ${EXPLANATION_MODE:-template} mode)."
+        echo "Submitted benchmark job $job ($set_or_models, ${EXPLANATION_MODE:-template} mode${ABLATIONS:+, ablations $ABLATIONS})."
         echo "  Progress: bash scripts/xnimbus_eval/roihu/benchmark.sh status $job"
         echo "  Reports:  bash scripts/xnimbus_eval/roihu/benchmark.sh fetch $job"
         ;;

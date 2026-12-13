@@ -95,6 +95,9 @@
 		problemId: number;
 		stateId: number | null;
 		solutionIndex: number;
+		participantId?: string | null;
+		studyCondition?: 'A' | 'B' | null;
+		lockLocalModel?: boolean;
 		onSourceSelect?: (source: SourceSelection) => void;
 	}
 
@@ -144,7 +147,15 @@
 
 	const MAX_TABLE_ROWS = 6;
 
-	let { problemId, stateId, solutionIndex, onSourceSelect }: Props = $props();
+	let {
+		problemId,
+		stateId,
+		solutionIndex,
+		participantId = null,
+		studyCondition = null,
+		lockLocalModel = false,
+		onSourceSelect
+	}: Props = $props();
 	let question = $state('');
 	let isSending = $state(false);
 	let messages = $state<Message[]>([]);
@@ -160,8 +171,11 @@
 	let chatGeneration = 0;
 	let lastProblemId: number | null = null;
 
-	let selectedProfile = $derived(models.find((model) => model.profile_id === selectedProfileId) ?? null);
-	let cloudSelected = $derived(selectedProfile?.deployment === 'cloud');
+	let selectableModels = $derived(
+		lockLocalModel ? models.filter((model) => model.deployment === 'local') : models
+	);
+	let selectedProfile = $derived(selectableModels.find((model) => model.profile_id === selectedProfileId) ?? null);
+	let cloudSelected = $derived(!lockLocalModel && selectedProfile?.deployment === 'cloud');
 	let canSend = $derived(
 		stateId !== null &&
 			!isSending &&
@@ -190,8 +204,11 @@
 		try {
 			const { data, error: apiError } = await api.GET('/method/xnimbus/chat/models');
 			if (apiError || !data) throw new Error('Unable to load configured chat models.');
-			models = data.models;
-			selectedProfileId = data.default_profile_id ?? null;
+			const loadedModels = data.models;
+			models = loadedModels;
+			const visible = lockLocalModel ? loadedModels.filter((m) => m.deployment === 'local') : loadedModels;
+			const defaultOk = visible.some((m) => m.profile_id === data.default_profile_id);
+			selectedProfileId = defaultOk ? (data.default_profile_id ?? null) : (visible[0]?.profile_id ?? null);
 		} catch (caught) {
 			error = caught instanceof Error ? caught.message : 'Unable to load configured chat models.';
 		} finally {
@@ -350,17 +367,23 @@
 		isSending = true;
 
 		try {
+			const requestBody: components['schemas']['ChatRequest'] & {
+				participant_id?: string;
+				study_condition?: 'A' | 'B';
+			} = {
+				problem_id: problemId,
+				state_id: stateId,
+				solution_index: solutionIndex,
+				message,
+				conversation_id: conversationId,
+				model_profile_id: selectedProfileId,
+				use_model: selectedProfileId !== null,
+				cloud_consent: cloudSelected && cloudConsent,
+				...(participantId ? { participant_id: participantId } : {}),
+				...(studyCondition ? { study_condition: studyCondition } : {})
+			};
 			const { data, error: apiError, response } = await api.POST('/method/xnimbus/chat', {
-				body: {
-					problem_id: problemId,
-					state_id: stateId,
-					solution_index: solutionIndex,
-					message,
-					conversation_id: conversationId,
-					model_profile_id: selectedProfileId,
-					use_model: selectedProfileId !== null,
-					cloud_consent: cloudSelected && cloudConsent
-				}
+				body: requestBody
 			});
 			if (requestGen !== chatGeneration) return;
 			if (apiError || !data) {
@@ -605,7 +628,7 @@
 			onchange={changeModel}
 		>
 			<option value="">Computed fallback only</option>
-			{#each models as model (model.profile_id)}
+			{#each selectableModels as model (model.profile_id)}
 				<option value={model.profile_id}>{model.label}{model.deployment === 'cloud' ? ' · cloud' : ''}</option>
 			{/each}
 		</select>

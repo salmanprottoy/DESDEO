@@ -100,6 +100,8 @@ class ChatTurnScope:
     fact_sheet_hash: str | None = None
     evidence_count: int = 0
     total_turn_ms: int | None = None
+    participant_id: str | None = None
+    study_condition: Literal["A", "B"] | None = None
 
 
 class ChatTurnLogEntry(BaseModel):
@@ -163,6 +165,8 @@ class ChatTurnLogEntry(BaseModel):
     intent_check_token_usage: dict[str, Any] = Field(default_factory=dict)
     http_status: int | None = None
     error_detail: str | None = None
+    participant_id: str | None = None
+    study_condition: Literal["A", "B"] | None = None
 
 
 def build_turn_log_entry(
@@ -226,6 +230,8 @@ def build_turn_log_entry(
         total_turn_ms=meta.total_turn_ms,
         token_usage=dict(outcome.token_usage),
         intent_check_token_usage=dict(outcome.intent_check_token_usage),
+        participant_id=_redact_secrets(meta.participant_id),
+        study_condition=meta.study_condition,
     )
 
 
@@ -260,6 +266,8 @@ def build_error_log_entry(
         total_turn_ms=meta.total_turn_ms,
         http_status=http_status,
         error_detail=_redact_secrets(error_detail),
+        participant_id=_redact_secrets(meta.participant_id),
+        study_condition=meta.study_condition,
     )
 
 

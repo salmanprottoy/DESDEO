@@ -55,6 +55,7 @@
 	import type { Response } from './types';
 	import EndStateView from '../GNIMBUS/components/EndStateView.svelte';
 	import XNimbusChat, { type SourceSelection } from '$lib/components/custom/xnimbus/xnimbus-chat.svelte';
+	import { parseStudyMode } from '$lib/components/custom/xnimbus/study-mode';
 
 
 	import {
@@ -711,13 +712,17 @@
 		{/snippet}
 	</BaseLayout>
 {:else}
+	{@const studyMode = parseStudyMode(typeof window !== 'undefined' ? window.location.search : '')}
 	{#snippet explanationChat()}
-		{#if problem && chosen_solutions.length > 0}
+		{#if studyMode.showChat && problem && chosen_solutions.length > 0}
 			{@const selectedChatSolution = chosen_solutions[selectedIndexes[0] ?? 0]}
 			<XNimbusChat
 				problemId={problem.id}
 				stateId={selectedChatSolution?.state_id ?? null}
 				solutionIndex={selectedChatSolution?.solution_index ?? 0}
+				participantId={studyMode.participantId}
+				studyCondition={studyMode.condition}
+				lockLocalModel={studyMode.lockLocalModel}
 				onSourceSelect={(source) => showChatSource(selectedChatSolution?.state_id ?? null, source)}
 			/>
 		{/if}
@@ -893,7 +898,7 @@
 					handleObjectiveClick={handle_selected_objective_change}
 					selectedTradeoffSymbol={selected_tradeoff_symbol}
 					handleTradeoffClick={handle_selected_tradeoff_change}
-					{explanationChat}
+					explanationChat={studyMode.showChat ? explanationChat : undefined}
 				/>
 			{/if}
 		{/snippet}

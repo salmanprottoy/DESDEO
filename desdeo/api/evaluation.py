@@ -21,6 +21,7 @@ from desdeo.api.evidence import EvidenceContext, EvidenceFact
 from desdeo.api.grounded_chat import (
     ANSWERED_STATUSES,
     PROMPT_VERSION,
+    AblationLevel,
     GroundedAnswer,
     GroundedChatService,
     GroundedLLMClient,
@@ -207,6 +208,8 @@ class EvaluationReport(BaseModel):
     """Whether the model labelled each question before answering it (research note I6, layer 3)."""
     evidence_schema: bool = Field(default_factory=configured_evidence_schema)
     """Whether models were constrained by a per-turn schema of the prompt's evidence ids and kinds."""
+    ablation: AblationLevel | None = None
+    """Optional Chapter 3 grounding ablation arm (G0--G4)."""
     repetitions: int
     models: list[ModelEvaluation]
     provenance: dict[str, Any] = Field(default_factory=dict)
@@ -219,9 +222,10 @@ def evaluate_case(
     profile: ModelProfile,
     *,
     mode: ExplanationMode = "template",
+    ablation: AblationLevel | None = None,
 ) -> EvaluationRecord:
     """Run one case through the chat service and score the outcome."""
-    outcome = GroundedChatService(client=client, mode=mode).respond(
+    outcome = GroundedChatService(client=client, mode=mode, ablation=ablation).respond(
         case.question,
         context=case.context,
         profile=profile,
@@ -318,9 +322,10 @@ def evaluate_benchmark(
     profile: ModelProfile,
     *,
     mode: ExplanationMode = "template",
+    ablation: AblationLevel | None = None,
 ) -> tuple[list[EvaluationRecord], EvaluationMetrics]:
     """Run a benchmark once and aggregate its metrics."""
-    records = [evaluate_case(case, client, profile, mode=mode) for case in cases]
+    records = [evaluate_case(case, client, profile, mode=mode, ablation=ablation) for case in cases]
     if not records:
         raise ValueError("The evaluation benchmark must contain at least one case.")
     return records, compute_metrics(records)
@@ -355,7 +360,7 @@ def compute_metrics(records: list[EvaluationRecord]) -> EvaluationMetrics:
     )
 
 
-def evaluate_model(
+def evaluate_model(  # noqa: PLR0913 - model benchmark configuration
     model_id: str,
     cases: Iterable[BenchmarkCase],
     client: GroundedLLMClient,
@@ -363,6 +368,7 @@ def evaluate_model(
     *,
     repetitions: int = 1,
     mode: ExplanationMode = "template",
+    ablation: AblationLevel | None = None,
 ) -> ModelEvaluation:
     """Evaluate one model on the same frozen cases ``repetitions`` times."""
     if repetitions < 1:
@@ -370,7 +376,7 @@ def evaluate_model(
     frozen = list(cases)
     records: list[EvaluationRecord] = []
     for _ in range(repetitions):
-        run_records, _ = evaluate_benchmark(frozen, client, profile, mode=mode)
+        run_records, _ = evaluate_benchmark(frozen, client, profile, mode=mode, ablation=ablation)
         records.extend(run_records)
     categories = sorted({record.category for record in records})
     lengths = [bucket for bucket in ("short", "medium", "long") if any(r.length_bucket == bucket for r in records)]
@@ -388,13 +394,14 @@ def evaluate_model(
     )
 
 
-def compare_models(
+def compare_models(  # noqa: PLR0913 - model comparison configuration
     cases: Iterable[BenchmarkCase],
     models: dict[str, tuple[GroundedLLMClient, ModelProfile]],
     *,
     benchmark_version: str,
     repetitions: int = 1,
     mode: ExplanationMode = "template",
+    ablation: AblationLevel | None = None,
 ) -> EvaluationReport:
     """Evaluate pinned models on the same cases and settings."""
     frozen = list(cases)
@@ -403,9 +410,10 @@ def compare_models(
     return EvaluationReport(
         benchmark_version=benchmark_version,
         explanation_mode=mode,
+        ablation=ablation,
         repetitions=repetitions,
         models=[
-            evaluate_model(model_id, frozen, client, profile, repetitions=repetitions, mode=mode)
+            evaluate_model(model_id, frozen, client, profile, repetitions=repetitions, mode=mode, ablation=ablation)
             for model_id, (client, profile) in models.items()
         ],
     )
