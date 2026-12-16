@@ -13,13 +13,15 @@
 # Stop everything with demo_stop.sh.
 #
 # Settings (environment): MODEL (served-name=HF repo), MODELS (--app only: the models the DM can pick,
-# see serve_app.sbatch; default Qwen 3.5 9B, Gemma 4 12B and Llama 3.1 8B), LOCAL_MODEL (Ollama tag for --local),
-# LOCAL_PORT (tunnel port, default 8001), QUEUE_TIMEOUT / START_TIMEOUT (seconds), HOURS (job length).
+# see serve_app.sbatch; default Qwen 3.5 9B, Gemma 4 12B and Llama 3.1 8B), LOCAL_MODEL (default Ollama tag for --local),
+# LOCAL_MODELS (comma-separated Ollama tags exposed in --local), LOCAL_PORT (tunnel port, default 8001),
+# QUEUE_TIMEOUT / START_TIMEOUT (seconds), HOURS (job length).
 set -euo pipefail
 
 STATE_DIR=${STATE_DIR:-$HOME/.cache/xnimbus-demo}
 MODEL=${MODEL:-qwen3.5-9b=Qwen/Qwen3.5-9B}
 LOCAL_MODEL=${LOCAL_MODEL:-ministral-3:3b}
+LOCAL_MODELS=${LOCAL_MODELS:-ministral-3:3b,qwen3.5:4b,gemma3:4b,llama3.2:3b}
 APP=false
 [[ "${1:-}" == "--app" ]] && APP=true
 if [[ $APP == true ]]; then
@@ -46,12 +48,13 @@ fail() {
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 
-write_env() {  # base_url api_key model_id thinking_control
+write_env() {  # base_url api_key model_id thinking_control [models_csv]
+    local models_csv=${5:-$3}
     umask 077
     cat >"$STATE_DIR/env" <<EOF
 export XNIMBUS_LOCAL_BASE_URL=$1
 export XNIMBUS_LOCAL_API_KEY=$2
-export XNIMBUS_LOCAL_MODELS=$3
+export XNIMBUS_LOCAL_MODELS=$models_csv
 export XNIMBUS_LLM_DEFAULT_PROFILE=local:$3
 export XNIMBUS_LOCAL_THINKING_CONTROL=$4
 export XNIMBUS_LOCAL_TIMEOUT_SECONDS=120
@@ -68,8 +71,19 @@ chat_check() {  # base_url api_key model_id [extra json] -> prints the answer, f
 if [[ "${1:-}" == "--local" ]]; then
     command -v ollama >/dev/null || fail "Ollama is not installed." "Install it from https://ollama.com"
     curl -sf -m 5 --noproxy 'localhost,127.0.0.1' http://localhost:11434/api/tags >/dev/null || fail "Ollama is not running." "Open the Ollama app (or run: ollama serve)"
-    ollama list | awk 'NR>1 {print $1}' | grep -qx "$LOCAL_MODEL" \
+    installed=$(ollama list | awk 'NR>1 {print $1}')
+    printf '%s\n' "$installed" | grep -qx "$LOCAL_MODEL" \
         || fail "Ollama model $LOCAL_MODEL is not installed." "Run: ollama pull $LOCAL_MODEL"
+    installed_csv=$(python3 -c '
+import sys
+installed = set(sys.argv[1].splitlines())
+seen = []
+for item in sys.argv[2].split(","):
+    m = item.strip()
+    if m and m in installed and m not in seen:
+        seen.append(m)
+print(",".join(seen))
+' "$installed" "$LOCAL_MODEL,$LOCAL_MODELS")
     extra_check=""
     case "$LOCAL_MODEL" in
         qwen3*|gemma4*) extra_check='"reasoning_effort":"none",' ;;
@@ -78,7 +92,7 @@ if [[ "${1:-}" == "--local" ]]; then
     reply=$(chat_check http://localhost:11434/v1 ollama "$LOCAL_MODEL" "$extra_check") \
         || fail "Ollama did not answer."
     say "Model replied: $reply"
-    write_env http://localhost:11434/v1 ollama "$LOCAL_MODEL" reasoning_effort
+    write_env http://localhost:11434/v1 ollama "$LOCAL_MODEL" reasoning_effort "$installed_csv"
     echo "local" >"$STATE_DIR/mode"
     say "READY (local fallback). Next: bash scripts/xnimbus_eval/roihu/demo_api.sh"
     exit 0
