@@ -67,9 +67,11 @@ EOF
 }
 
 chat_check() {  # base_url api_key model_id [extra json] -> prints the answer, fails on error
-    curl -sf -m 120 --noproxy 'localhost,127.0.0.1' "$1/chat/completions" -H "Authorization: Bearer $2" -H "Content-Type: application/json" \
-        -d "{\"model\":\"$3\",\"temperature\":0,\"max_tokens\":20,${4:-}\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}" \
-        | python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip()[:60])'
+    local body
+    body=$(curl -sf -m 120 --noproxy 'localhost,127.0.0.1' "$1/chat/completions" -H "Authorization: Bearer $2" -H "Content-Type: application/json" \
+        -d "{\"model\":\"$3\",\"temperature\":0,\"max_tokens\":20,${4:-}\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: ready\"}]}") \
+        || return 1
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip()[:60])' <<<"$body"
 }
 
 # ---- fallback: local Ollama ---------------------------------------------------------------
