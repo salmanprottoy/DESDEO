@@ -34,7 +34,7 @@ case "${1:-}" in
         # Detached from this terminal and its output pipe; stop.sh stops them by these PIDs.
         nohup bash "$ROIHU_DIR/demo_api.sh" </dev/null >"$STATE_DIR/api.log" 2>&1 &
         echo $! >"$STATE_DIR/api.pid"
-        (cd webui && exec nohup npm run dev -- --port 5173 --strictPort </dev/null >"$STATE_DIR/webui.log" 2>&1) &
+        (cd webui && API_BASE_URL=http://127.0.0.1:8000 VITE_API_URL=/api exec nohup npm run dev -- --port 5173 --strictPort </dev/null >"$STATE_DIR/webui.log" 2>&1) &
         echo $! >"$STATE_DIR/webui.pid"
         wait_port 8000 120 "$(<"$STATE_DIR/api.pid")" "DESDEO API"
         wait_port 5173 120 "$(<"$STATE_DIR/webui.pid")" "Web UI"

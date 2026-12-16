@@ -19,7 +19,7 @@ set -euo pipefail
 
 STATE_DIR=${STATE_DIR:-$HOME/.cache/xnimbus-demo}
 MODEL=${MODEL:-qwen3.5-9b=Qwen/Qwen3.5-9B}
-LOCAL_MODEL=${LOCAL_MODEL:-qwen3.5:9b}
+LOCAL_MODEL=${LOCAL_MODEL:-ministral-3:3b}
 APP=false
 [[ "${1:-}" == "--app" ]] && APP=true
 if [[ $APP == true ]]; then
@@ -70,8 +70,12 @@ if [[ "${1:-}" == "--local" ]]; then
     curl -sf -m 5 --noproxy 'localhost,127.0.0.1' http://localhost:11434/api/tags >/dev/null || fail "Ollama is not running." "Open the Ollama app (or run: ollama serve)"
     ollama list | awk 'NR>1 {print $1}' | grep -qx "$LOCAL_MODEL" \
         || fail "Ollama model $LOCAL_MODEL is not installed." "Run: ollama pull $LOCAL_MODEL"
+    extra_check=""
+    case "$LOCAL_MODEL" in
+        qwen3*|gemma4*) extra_check='"reasoning_effort":"none",' ;;
+    esac
     say "Checking a chat reply from $LOCAL_MODEL (first load can take ~30 s)…"
-    reply=$(chat_check http://localhost:11434/v1 ollama "$LOCAL_MODEL" '"reasoning_effort":"none",') \
+    reply=$(chat_check http://localhost:11434/v1 ollama "$LOCAL_MODEL" "$extra_check") \
         || fail "Ollama did not answer."
     say "Model replied: $reply"
     write_env http://localhost:11434/v1 ollama "$LOCAL_MODEL" reasoning_effort
