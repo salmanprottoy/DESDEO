@@ -5,6 +5,7 @@
 #   ROIHU_USER=<csc user> PROJECT=project_<number> bash scripts/xnimbus_eval/roihu/demo_start.sh
 #   ROIHU_USER=… PROJECT=… bash scripts/xnimbus_eval/roihu/demo_start.sh --app   # everything on Roihu
 #   bash scripts/xnimbus_eval/roihu/demo_start.sh --local     # fallback: local Ollama, no Roihu
+#   bash scripts/xnimbus_eval/roihu/demo_start.sh --colab <url> <api_key>  # fallback: Ollama on Colab GPU
 #
 # Default mode: only the model runs on Roihu. On success it writes $STATE_DIR/env with the
 # XNIMBUS_LOCAL_* settings; start the API with demo_api.sh, which reads that file.
@@ -14,8 +15,8 @@
 #
 # Settings (environment): MODEL (served-name=HF repo), MODELS (--app only: the models the DM can pick,
 # see serve_app.sbatch; default Qwen 3.5 9B, Gemma 4 12B and Llama 3.1 8B), LOCAL_MODEL (default Ollama tag for --local),
-# LOCAL_MODELS (comma-separated Ollama tags exposed in --local), LOCAL_PORT (tunnel port, default 8001),
-# QUEUE_TIMEOUT / START_TIMEOUT (seconds), HOURS (job length).
+# LOCAL_MODELS (comma-separated Ollama tags exposed in --local), COLAB_MODEL (optional default for --colab),
+# LOCAL_PORT (tunnel port, default 8001), QUEUE_TIMEOUT / START_TIMEOUT (seconds), HOURS (job length).
 set -euo pipefail
 
 STATE_DIR=${STATE_DIR:-$HOME/.cache/xnimbus-demo}
@@ -48,8 +49,9 @@ fail() {
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 
-write_env() {  # base_url api_key model_id thinking_control [models_csv]
+write_env() {  # base_url api_key model_id thinking_control [models_csv] [label]
     local models_csv=${5:-$3}
+    local label=${6:-}
     umask 077
     cat >"$STATE_DIR/env" <<EOF
 export XNIMBUS_LOCAL_BASE_URL=$1
@@ -59,6 +61,9 @@ export XNIMBUS_LLM_DEFAULT_PROFILE=local:$3
 export XNIMBUS_LOCAL_THINKING_CONTROL=$4
 export XNIMBUS_LOCAL_TIMEOUT_SECONDS=120
 EOF
+    if [[ -n "$label" ]]; then
+        printf 'export XNIMBUS_LOCAL_LABEL="%s"\n' "$label" >>"$STATE_DIR/env"
+    fi
 }
 
 chat_check() {  # base_url api_key model_id [extra json] -> prints the answer, fails on error
@@ -95,6 +100,55 @@ print(",".join(seen))
     write_env http://localhost:11434/v1 ollama "$LOCAL_MODEL" reasoning_effort "$installed_csv"
     echo "local" >"$STATE_DIR/mode"
     say "READY (local fallback). Next: bash scripts/xnimbus_eval/roihu/demo_api.sh"
+    exit 0
+fi
+
+# ---- fallback: Google Colab GPU Ollama + tunnel -------------------------------------------
+if [[ "${1:-}" == "--colab" ]]; then
+    colab_url=${2:-${COLAB_URL:-}}
+    colab_key=${3:-${COLAB_API_KEY:-}}
+    [[ -n "$colab_url" && -n "$colab_key" ]] \
+        || fail "Missing Colab URL or API key." "Usage: demo_start.sh --colab <url> <api_key>"
+    colab_url=${colab_url%/}
+    colab_url=${colab_url%/v1}
+
+    tags_json=$(curl -sf -m 15 --noproxy 'localhost,127.0.0.1' \
+        -H "Authorization: Bearer $colab_key" "$colab_url/api/tags") \
+        || fail "Cannot reach Colab Ollama proxy at $colab_url." "Check the URL, API key, and Colab notebook output."
+
+    colab_info=$(python3 -c '
+import json, os, sys
+data = json.load(sys.stdin)
+names = [m["name"] for m in data.get("models", []) if isinstance(m, dict) and m.get("name") and "embed" not in m["name"].lower()]
+if not names:
+    sys.exit(1)
+requested = os.environ.get("COLAB_MODEL", "").strip()
+if requested:
+    if requested not in names:
+        sys.stderr.write(f"Requested COLAB_MODEL={requested!r} is not installed on Colab: {names}\n")
+        sys.exit(2)
+    default = requested
+else:
+    default = next((c for c in ("gemma4:12b", "qwen3.5:9b") if c in names), names[0])
+ordered = [default] + [n for n in names if n != default]
+print(default)
+print(",".join(ordered))
+' <<<"$tags_json") || fail "No chat models available on Colab Ollama at $colab_url." "Pull a model in the Colab notebook first."
+
+    colab_model=$(printf '%s\n' "$colab_info" | sed -n '1p')
+    colab_models_csv=$(printf '%s\n' "$colab_info" | sed -n '2p')
+    extra_check=""
+    case "$colab_model" in
+        qwen3*|gemma4*) extra_check='"reasoning_effort":"none",' ;;
+    esac
+    say "Checking a chat reply from Colab GPU model ${colab_model}..."
+    reply=$(chat_check "$colab_url/v1" "$colab_key" "$colab_model" "$extra_check") \
+        || fail "Colab model $colab_model did not answer."
+    say "Model replied: $reply"
+    write_env "$colab_url/v1" "$colab_key" "$colab_model" reasoning_effort "$colab_models_csv" "Colab GPU"
+    (umask 077 && printf '%s\n' "$colab_url" >"$STATE_DIR/colab-url" && printf '%s\n' "$colab_key" >"$STATE_DIR/colab-key")
+    echo "colab" >"$STATE_DIR/mode"
+    say "READY (Colab GPU: $colab_models_csv; default $colab_model). Next: bash scripts/xnimbus_eval/roihu/demo_api.sh"
     exit 0
 fi
 
