@@ -103,3 +103,52 @@ def test_openai_compatible_client_disables_thinking_through_chat_template(
     assert captured["json"]["chat_template_kwargs"] == {"enable_thinking": False}  # type: ignore[index]
     assert "reasoning_effort" not in captured["json"]  # type: ignore[operator]
     assert "enable_thinking" not in captured["json"]  # type: ignore[operator]
+
+
+def test_openai_compatible_client_downgrades_schema_on_http_400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a provider rejects a dynamic answer_schema with HTTP 400, retry with the static schema."""
+    sent_schemas: list[dict[str, object]] = []
+    req = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
+    bad = httpx.Response(400, json={"error": "unsupported anyOf"}, request=req)
+    ok = httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            '{"answer":"CityTax is -3.3.","claims":'
+                            '[{"text":"CityTax is -3.3.","claim_type":"objective_value",'
+                            '"evidence_ids":["f4"]}],"uncertainty":"none","follow_up_questions":[]}'
+                        )
+                    }
+                }
+            ]
+        },
+        request=req,
+    )
+
+    def fake_post(*args: object, **kwargs: object) -> httpx.Response:
+        sent_schemas.append(kwargs["json"]["response_format"])  # type: ignore[index,arg-type]
+        return bad if len(sent_schemas) == 1 else ok
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    profile = ModelProfile(
+        profile_id="local:gemma4:12b",
+        label="Gemma",
+        provider="local",
+        model_id="gemma4:12b",
+        capabilities=["structured_output"],
+        decoding_parameters={"temperature": 0, "max_tokens": 800, "response_format": "json_schema"},
+    )
+
+    generation = OpenAICompatibleClient(api_key="ollama", base_url="http://localhost:11434/v1").generate(
+        prompt="Evidence JSON: []",
+        profile=profile,
+        answer_schema={"type": "object", "properties": {"answer": {"type": "string"}}},
+    )
+
+    assert len(sent_schemas) == 2
+    assert generation.answer.answer == "CityTax is -3.3."

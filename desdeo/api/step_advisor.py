@@ -54,6 +54,33 @@ _STEP_QUERY_HINT = re.compile(
     rf"|(?:\bhow\s+(?:much|can\s+i|do\s+i)\b.*?\b(?:{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS}|get|reach|change)\b)",
     re.IGNORECASE,
 )
+_QUALITATIVE_GOAL_HINT = re.compile(
+    r"\b(?:how\s+(?:do|can|could|should|would)\s+i|"
+    r"what\s+should\s+i\s+(?:change|adjust|set|do)|"
+    r"help\s+me\s+(?:improve|keep|get|raise|lower|reduce|increase|decrease)|"
+    r"want\s+to\s+(?:keep|improve|get|raise|lower|reduce|increase|decrease|make))\b",
+    re.IGNORECASE,
+)
+_UI_MECHANICS_HINT = re.compile(
+    r"\b(?:save|bookmark|finish|finali[sz]e|normal\s+controls|click\s+iterate)\b",
+    re.IGNORECASE,
+)
+_KEEP_HINT = re.compile(
+    r"\b(?:keep|maintain|preserve|protect|stay|constant|same|steady|unchanged|fixed|"
+    r"without\s+hurting|don'?t\s+hurt|not\s+worsen)\b",
+    re.IGNORECASE,
+)
+_KEEP_STRICT_HINT = re.compile(
+    r"\b(?:constant|same|steady|unchanged|fixed|maintain|preserve|protect|stay|"
+    r"without\s+hurting|don'?t\s+hurt|not\s+worsen)\b",
+    re.IGNORECASE,
+)
+_HIGH_DIR_HINT = re.compile(r"\b(?:high|higher|up|increase|raise|boost|maximi[sz]e)\b", re.IGNORECASE)
+_LOW_DIR_HINT = re.compile(r"\b(?:low|lower|down|decrease|reduce|minimi[sz]e)\b", re.IGNORECASE)
+_GOOD_DIR_HINT = re.compile(rf"(?:{_IMPROVE_VERBS}|\bgood\b|\bbest\b)", re.IGNORECASE)
+_WORSEN_QUAL_HINT = re.compile(_WORSEN_VERBS, re.IGNORECASE)
+_QUALITATIVE_STEP_FRACTION = 0.02
+_DEFAULT_QUALITATIVE_STEP = 0.05
 
 
 class StepMoveClass(BaseModel):
@@ -1069,5 +1096,339 @@ def advise_step(  # noqa: PLR0911 - sequential guardrail early-returns keep abst
         requested_target=requested_target,
         warnings=warnings,
         cited=cited,
+        sol_num=sol_num,
+    )
+
+
+def _is_negated_cost(obj: _ObjInfo) -> bool:
+    """Return True for negative-scale cost objectives stored as negated maximization (e.g. CityTax in [-9.7, 0])."""
+    return (
+        obj.maximize and obj.ideal is not None and obj.ideal <= 0.0 and obj.nadir is not None and obj.nadir < obj.ideal
+    )
+
+
+def _clause_after(message: str, end: int, next_start: int) -> str:
+    raw = message[end : min(next_start, end + 35)]
+    if match := _CLAUSE_BOUNDARY.search(raw):
+        return raw[: match.start()]
+    return raw
+
+
+def _classify_qualitative_goal(
+    clause: str,
+    obj: _ObjInfo,
+) -> Literal["keep", "keep_good", "improve", "relax"] | None:
+    """Classify one objective clause into keep/keep_good/improve/relax, respecting negated costs."""
+    if _WORSEN_QUAL_HINT.search(clause):
+        return "relax"
+    if _KEEP_STRICT_HINT.search(clause):
+        return "keep"
+    neg_cost = _is_negated_cost(obj)
+    has_low = bool(_LOW_DIR_HINT.search(clause))
+    has_high = bool(_HIGH_DIR_HINT.search(clause))
+    has_good = bool(_GOOD_DIR_HINT.search(clause))
+    has_keep = bool(_KEEP_HINT.search(clause))
+
+    direction: Literal["improve", "relax"] | None = None
+    if has_low and not has_high:
+        direction = "improve" if (not obj.maximize or neg_cost) else "relax"
+    elif has_high and not has_low:
+        direction = "improve" if (obj.maximize and not neg_cost) else "relax"
+    elif has_good:
+        direction = "improve"
+
+    if has_keep:
+        if direction == "improve":
+            return "keep_good"
+        if direction is None:
+            return "keep"
+    return direction
+
+
+def _negated_cost_note(objs: list[_ObjInfo]) -> str | None:
+    negated = [o for o in objs if _is_negated_cost(o)]
+    if not negated:
+        return None
+    parts = [
+        f"{o.name} is stored on a negative scale ({num(o.ideal)} is best / smallest cost, {num(o.nadir)} is worst), "
+        f"so keeping {o.name} low means keeping its value closer to {num(o.ideal)} "
+        "rather than letting it drop further negative"
+        for o in negated
+    ]
+    return "Note: " + "; ".join(parts) + "."
+
+
+def _qualitative_delta_mag(target: _ObjInfo) -> float:
+    raw_delta = _QUALITATIVE_STEP_FRACTION * target.span if target.span is not None else _DEFAULT_QUALITATIVE_STEP
+    if target.ideal is not None:
+        headroom = max(0.0, target.sigma * (target.ideal - target.current))
+        return min(raw_delta, headroom)
+    return raw_delta
+
+
+def _qualitative_active_move(  # noqa: PLR0913 - structured advisor assembly helper
+    *,
+    target: _ObjInfo,
+    keep_syms: list[str],
+    relax_syms: list[str],
+    mentioned_objs: list[_ObjInfo],
+    objs: dict[str, _ObjInfo],
+    active: list[str],
+    tradeoffs: dict[tuple[str, str], EvidenceFact],
+    prob_eid: str | None,
+    delta_mag: float,
+    sol_num: int,
+) -> StepAdvisorResult | None:
+    partner_sym = next((s for s in relax_syms if (target.symbol, s) in tradeoffs), None)
+    if partner_sym is None:
+        partner_sym = next(
+            (s for s in active if s != target.symbol and s not in keep_syms and (target.symbol, s) in tradeoffs),
+            None,
+        )
+    req = _ParsedStepRequest(
+        target_symbol=target.symbol,
+        partner_symbol=partner_sym,
+        mode="improve_by",
+        amount=delta_mag,
+        verb_hint="improve",
+    )
+    delta_i, warnings, err = _compute_delta_and_warnings(req, target)
+    if err is not None or delta_i is None:
+        return None
+    requested_target = target.current + delta_i
+    if _check_target_bounds(target, requested_target, prob_eid) is not None:
+        return None
+    partner_symbols, partner_err = _select_partner_symbols(
+        req=req,
+        target=target,
+        objs=objs,
+        active=active,
+        active_eids=[],
+        tradeoffs=tradeoffs,
+        sol_num=sol_num,
+    )
+    if partner_err is not None:
+        return None
+    projections, cited, proj_err = _compute_projections(
+        target=target,
+        partner_symbols=partner_symbols,
+        objs=objs,
+        tradeoffs=tradeoffs,
+        delta_i=delta_i,
+        prob_eid=prob_eid,
+        sol_num=sol_num,
+    )
+    if proj_err is not None:
+        return None
+    result = _finalize_draft_move(
+        req=req,
+        target=target,
+        objs=objs,
+        active=active,
+        tradeoffs=tradeoffs,
+        projections=projections,
+        delta_i=delta_i,
+        requested_target=requested_target,
+        warnings=warnings,
+        cited=cited,
+        sol_num=sol_num,
+    )
+    if result.move is None:
+        return None
+
+    extra_details: list[str] = []
+    if keep_syms:
+        keep_parts = [f"{objs[k].name} at {num(objs[k].current)}" for k in keep_syms if k in objs]
+        if keep_parts:
+            extra_details.append(
+                f"Hold {', '.join(keep_parts)} (Keep constant at) and let {projections[0].name} absorb the trade-off."
+            )
+    if scale_note := _negated_cost_note(mentioned_objs):
+        extra_details.append(scale_note)
+
+    all_cited = list(
+        dict.fromkeys(
+            [
+                *result.cited_evidence_ids,
+                *(objs[k].value_evidence_id for k in keep_syms if k in objs),
+            ]
+        )
+    )
+    move = result.move.model_copy(update={"cited_evidence_ids": all_cited})
+    return result.model_copy(
+        update={
+            "move": move,
+            "detail_sentences": [*extra_details, *result.detail_sentences],
+            "cited_evidence_ids": all_cited,
+        }
+    )
+
+
+def _qualitative_fallback_guidance(  # noqa: PLR0913 - formats non-KKT qualitative guidance
+    *,
+    target: _ObjInfo,
+    keep_syms: list[str],
+    relax_syms: list[str],
+    mentioned_objs: list[_ObjInfo],
+    objs: dict[str, _ObjInfo],
+    active: list[str],
+    active_eids: list[str],
+    prob_eid: str | None,
+    delta_mag: float,
+    sol_num: int,
+) -> StepAdvisorResult:
+    suggested_val = target.current + target.sigma * delta_mag
+    cur_t, sug_t = pair(target.current, suggested_val)
+    range_str = (
+        f" (range {num(target.nadir)} to {num(target.ideal)})"
+        if target.nadir is not None and target.ideal is not None
+        else ""
+    )
+    clauses = [f"set {target.name} to Improve until {sug_t} (currently {cur_t}{range_str})"]
+    for sym in keep_syms:
+        if sym in objs:
+            clauses.append(f"keep {objs[sym].name} constant at {num(objs[sym].current)} (Keep constant at)")
+
+    worsen_candidates = [
+        objs[s]
+        for s in [*relax_syms, *(k for k in active if k not in relax_syms), *(k for k in objs if k not in active)]
+        if s in objs and s != target.symbol and s not in keep_syms
+    ]
+    seen_worsen = list(dict.fromkeys(worsen_candidates))
+    if seen_worsen:
+        worsen_names = " or ".join(o.name for o in seen_worsen[:2])
+        clauses.append(f"allow {worsen_names} to worsen (Impair until or Change freely)")
+
+    summary = (
+        f"In the left XNIMBUS panel (from solution {sol_num}), try setting "
+        + ", ".join(clauses)
+        + ", then click Iterate."
+    )
+    details: list[str] = []
+    if active:
+        active_names = ", ".join(objs[s].name for s in active if s in objs)
+        details.append(
+            f"{target.name} is not active in solution {sol_num}'s local KKT trade-offs "
+            f"(active here: {active_names}), so the solver will compute the resulting objective values on Iterate."
+        )
+    else:
+        details.append(
+            f"Local KKT trade-off rates are unavailable for solution {sol_num}, "
+            "so the solver will compute the trade-off when you click Iterate."
+        )
+    if scale_note := _negated_cost_note(mentioned_objs):
+        details.append(scale_note)
+
+    cited = list(
+        dict.fromkeys(
+            [
+                *(o.value_evidence_id for o in mentioned_objs),
+                *([prob_eid] if prob_eid else []),
+                *active_eids,
+            ]
+        )
+    )
+    return StepAdvisorResult(
+        handled=True,
+        move=None,
+        summary_text=summary,
+        detail_sentences=details,
+        abstention_reason="qualitative_guidance",
+        follow_up_questions=[
+            f"Which objectives are active in solution {sol_num}?",
+            f"Explain solution {sol_num} in plain language",
+        ],
+        cited_evidence_ids=cited,
+    )
+
+
+def advise_qualitative_preference(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None = None,
+) -> StepAdvisorResult | None:
+    """Suggest concrete preference bounds for qualitative goal questions (e.g. 'keep A low but B high')."""
+    if not _QUALITATIVE_GOAL_HINT.search(message) or _UI_MECHANICS_HINT.search(message):
+        return None
+    objs, prob_eid = _load_objectives(context, focus_solution_index)
+    mentions = _find_mentioned(message, objs) if objs else []
+    if not mentions:
+        return None
+
+    goals: dict[str, Literal["keep", "keep_good", "improve", "relax"]] = {}
+    mentioned_order: list[str] = []
+    for idx, (sym, start, end) in enumerate(mentions):
+        prev_end = mentions[idx - 1][2] if idx > 0 else 0
+        next_start = mentions[idx + 1][1] if idx + 1 < len(mentions) else len(message)
+        clause = f"{_local_before_clause(message, start, prev_end)} {_clause_after(message, end, next_start)}"
+        goal = _classify_qualitative_goal(clause, objs[sym])
+        if sym not in goals and goal is not None:
+            goals[sym] = goal
+            mentioned_order.append(sym)
+    if not goals:
+        return None
+
+    sol_idx = 0 if focus_solution_index is None else focus_solution_index
+    sol_num = sol_idx + 1
+    tradeoffs, active, active_eids, solver_err = _check_solver_and_tradeoffs(context, sol_idx)
+
+    improve_syms = [s for s in mentioned_order if goals[s] == "improve"]
+    keep_good_syms = [s for s in mentioned_order if goals[s] == "keep_good"]
+    target_sym = (
+        next((s for s in improve_syms if s in active), None)
+        or (improve_syms[0] if improve_syms else None)
+        or next((s for s in keep_good_syms if s in active), None)
+        or (keep_good_syms[0] if keep_good_syms else mentioned_order[0])
+    )
+    target = objs[target_sym]
+    keep_syms = [s for s in mentioned_order if s != target_sym and goals[s] in {"keep", "keep_good"}]
+    relax_syms = [s for s in mentioned_order if s != target_sym and goals[s] == "relax"]
+    mentioned_objs = [objs[s] for s in mentioned_order if s in objs]
+
+    delta_mag = _qualitative_delta_mag(target)
+    if delta_mag <= _NO_CHANGE_REL_TOL * (target.span or 1.0):
+        cited = list(dict.fromkeys([target.value_evidence_id, *([prob_eid] if prob_eid else [])]))
+        return StepAdvisorResult(
+            handled=True,
+            move=None,
+            summary_text=(
+                f"{target.name} is already at its ideal value ({num(target.ideal)}) in solution {sol_num}, "
+                "so it cannot be improved further."
+            ),
+            abstention_reason="qualitative_guidance",
+            follow_up_questions=[f"Which objectives are active in solution {sol_num}?"],
+            cited_evidence_ids=cited,
+        )
+
+    if (
+        solver_err is None
+        and target_sym in active
+        and (
+            move_res := _qualitative_active_move(
+                target=target,
+                keep_syms=keep_syms,
+                relax_syms=relax_syms,
+                mentioned_objs=mentioned_objs,
+                objs=objs,
+                active=active,
+                tradeoffs=tradeoffs,
+                prob_eid=prob_eid,
+                delta_mag=delta_mag,
+                sol_num=sol_num,
+            )
+        )
+    ):
+        return move_res
+
+    return _qualitative_fallback_guidance(
+        target=target,
+        keep_syms=keep_syms,
+        relax_syms=relax_syms,
+        mentioned_objs=mentioned_objs,
+        objs=objs,
+        active=active,
+        active_eids=active_eids,
+        prob_eid=prob_eid,
+        delta_mag=delta_mag,
         sol_num=sol_num,
     )

@@ -1,6 +1,8 @@
 """OpenAI-compatible adapter used by local, OpenAI, DeepSeek, and Groq profiles."""
 
 import json
+import logging
+from http import HTTPStatus
 from time import perf_counter
 from typing import Any
 
@@ -15,6 +17,41 @@ from desdeo.api.grounded_chat import (
     ModelProfile,
     ProviderResponseError,
 )
+
+_logger = logging.getLogger(__name__)
+
+
+def _format_candidates(
+    response_format: str,
+    answer_schema: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Return ordered response_format payloads from strictest to simplest."""
+    if response_format != "json_schema":
+        return [{"type": "json_object"}]
+    candidates: list[dict[str, Any]] = []
+    if answer_schema is not None:
+        candidates.append(
+            {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "xnimbus_grounded_answer",
+                    "strict": True,
+                    "schema": answer_schema,
+                },
+            }
+        )
+    candidates.append(
+        {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "xnimbus_grounded_answer",
+                "strict": True,
+                "schema": GroundedAnswer.model_json_schema(),
+            },
+        }
+    )
+    candidates.append({"type": "json_object"})
+    return candidates
 
 
 class OpenAICompatibleProviderError(ProviderResponseError):
@@ -44,42 +81,25 @@ class OpenAICompatibleClient(GroundedLLMClient):
     ) -> ModelGeneration:
         """Generate and validate one structured candidate answer."""
         response_format = profile.decoding_parameters.get("response_format", "json_object")
-        if response_format == "json_schema":
-            format_payload: dict[str, Any] = {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "xnimbus_grounded_answer",
-                    "strict": True,
-                    "schema": answer_schema or GroundedAnswer.model_json_schema(),
-                },
-            }
-        else:
-            format_payload = {"type": "json_object"}
-
-        payload = {
+        candidates = _format_candidates(response_format, answer_schema)
+        base_payload: dict[str, Any] = {
             "model": profile.model_id,
             "messages": [
                 {"role": "system", "content": SYSTEM_INSTRUCTION},
                 {"role": "user", "content": prompt},
             ],
-            "response_format": format_payload,
             "temperature": profile.decoding_parameters.get("temperature", 0),
             "max_tokens": profile.decoding_parameters.get("max_tokens", 800),
         }
         if reasoning_effort := profile.decoding_parameters.get("reasoning_effort"):
-            payload["reasoning_effort"] = reasoning_effort
+            base_payload["reasoning_effort"] = reasoning_effort
         if "enable_thinking" in profile.decoding_parameters:
-            payload["chat_template_kwargs"] = {"enable_thinking": bool(profile.decoding_parameters["enable_thinking"])}
+            base_payload["chat_template_kwargs"] = {
+                "enable_thinking": bool(profile.decoding_parameters["enable_thinking"]),
+            }
         started = perf_counter()
         try:
-            response = httpx.post(
-                f"{self._base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"},
-                json=payload,
-                timeout=self._timeout,
-            )
-            response.raise_for_status()
-            body: dict[str, Any] = response.json()
+            body = self._post_with_format_fallback(base_payload=base_payload, candidates=candidates, profile=profile)
             content = body["choices"][0]["message"]["content"]
             answer = GroundedAnswer.model_validate(json.loads(_require_content(content)))
             usage = body.get("usage")
@@ -105,6 +125,35 @@ class OpenAICompatibleClient(GroundedLLMClient):
                 f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}" for item in error.errors()[:5]
             )
             raise OpenAICompatibleProviderError(f"Provider returned an invalid grounded answer: {details}") from error
+
+    def _post_with_format_fallback(
+        self,
+        *,
+        base_payload: dict[str, Any],
+        candidates: list[dict[str, Any]],
+        profile: ModelProfile,
+    ) -> dict[str, Any]:
+        for idx, format_payload in enumerate(candidates):
+            payload = {**base_payload, "response_format": format_payload}
+            response = httpx.post(
+                f"{self._base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=self._timeout,
+            )
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code == HTTPStatus.BAD_REQUEST and idx + 1 < len(candidates):
+                    _logger.warning(
+                        "Provider returned HTTP 400 for model=%s (%s); retrying simpler response_format.",
+                        profile.model_id,
+                        error.response.text[:240],
+                    )
+                    continue
+                raise
+            return response.json()
+        raise OpenAICompatibleProviderError("Provider returned no response body.")
 
 
 def _require_content(content: object) -> str:

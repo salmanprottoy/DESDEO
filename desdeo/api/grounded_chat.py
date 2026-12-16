@@ -75,7 +75,7 @@ from desdeo.api.reason_selection import (
     selection_prompt,
     selection_schema,
 )
-from desdeo.api.step_advisor import DraftMove, StepAdvisorResult, advise_step
+from desdeo.api.step_advisor import DraftMove, StepAdvisorResult, advise_qualitative_preference, advise_step
 from desdeo.api.typo_correction import correct_typos
 
 Intent = Literal[
@@ -1209,6 +1209,12 @@ def _ui_howto_outcome(
     reason: str,
 ) -> ChatOutcome | None:
     """Answer read-only interface how-to questions (save, iterate, bounds, finalize) cleanly."""
+    if _mentioned_objectives(message, context) and not re.search(
+        r"\b(?:save|bookmark|finish|finali[sz]e|normal\s+controls)\b",
+        message,
+        re.IGNORECASE,
+    ):
+        return None
     if not re.search(
         r"\b(?:how\s+do\s+i|where\s+do\s+i|click\s+iterate|normal\s+controls|final\s+choice\s+using|"
         r"what\s+does\s+finali[sz]e\s+mean)\b",
@@ -1495,7 +1501,9 @@ def _step_advisor_outcome(
     focus_solution_index: int | None,
 ) -> ChatOutcome | None:
     """Compute a deterministic local KKT step estimate and Draft Move card (Pillar 2)."""
-    result = advise_step(message, context, focus_solution_index)
+    result = advise_step(message, context, focus_solution_index) or advise_qualitative_preference(
+        message, context, focus_solution_index
+    )
     if result is None:
         return None
     if result.move is None:
@@ -1516,6 +1524,29 @@ def _step_advisor_outcome(
                 status="verified",
                 intent="what_if",
                 reason="step_advisor_no_change",
+                cited_evidence_ids=result.cited_evidence_ids,
+            )
+        if result.abstention_reason == "qualitative_guidance" and result.cited_evidence_ids:
+            claims = [
+                AnswerClaim(
+                    text=text,
+                    claim_type="objective_value",
+                    role="guidance",
+                    evidence_ids=result.cited_evidence_ids,
+                )
+                for text in [result.summary_text, *result.detail_sentences]
+            ]
+            full_text = " ".join(claim.text for claim in claims)
+            return ChatOutcome(
+                answer=GroundedAnswer(
+                    answer=full_text,
+                    claims=claims,
+                    uncertainty="none",
+                    follow_up_questions=result.follow_up_questions,
+                ),
+                status="verified",
+                intent="what_if",
+                reason="deterministic_qualitative_guidance",
                 cited_evidence_ids=result.cited_evidence_ids,
             )
         return ChatOutcome(

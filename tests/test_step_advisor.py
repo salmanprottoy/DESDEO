@@ -363,3 +363,82 @@ def test_exact_what_if_refusal_is_preserved() -> None:
     )
     assert outcome.status == "abstained"
     assert outcome.reason == "exact_prediction_unavailable"
+
+
+def test_qualitative_preference_active_returns_draft_move_and_negated_scale_note() -> None:
+    """'how do i keep city tax low but water quality city high' returns concrete move holding CityTax."""
+    active_river = EvidenceContext(
+        state_id=10,
+        problem_id=4,
+        facts=[
+            f
+            for f in _RIVER_CONTEXT.facts
+            if f.evidence_id
+            not in {
+                "state-1-solution-0-active-f_2",
+                "state-1-solution-0-tradeoff-row-f_1-column-f_2",
+                "state-1-solution-0-tradeoff-row-f_2-column-f_1",
+                "state-1-solution-0-tradeoff-row-f_2-column-f_3",
+                "state-1-solution-0-tradeoff-row-f_3-column-f_2",
+            }
+        ],
+    )
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "how do i keep CityTax low but WQCity high",
+        context=active_river,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.presentation is not None and outcome.presentation.draft_move is not None
+    move = outcome.presentation.draft_move
+    assert move.target_symbol == "f_1"
+    assert move.target_value > move.current_value
+    assert move.projections[0].symbol == "f_3"
+    by_sym = {entry.symbol: entry for entry in move.classification}
+    assert by_sym["f_4"].nimbus_class == "Keep constant at"
+    assert by_sym["f_1"].nimbus_class == "Improve until"
+    assert "negative scale" in outcome.answer.answer
+
+
+def test_qualitative_preference_inactive_returns_concrete_bounds_without_ui_boilerplate() -> None:
+    """When target objective is inactive, still give concrete suggested values instead of generic UI text."""
+    inactive_river = EvidenceContext(
+        state_id=11,
+        problem_id=4,
+        facts=[
+            f
+            for f in _RIVER_CONTEXT.facts
+            if f.evidence_id
+            not in {
+                "state-1-solution-0-active-f_1",
+                "state-1-solution-0-tradeoff-row-f_1-column-f_2",
+                "state-1-solution-0-tradeoff-row-f_1-column-f_3",
+                "state-1-solution-0-tradeoff-row-f_2-column-f_1",
+                "state-1-solution-0-tradeoff-row-f_3-column-f_1",
+            }
+        ],
+    )
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "how do i keep CityTax low but WQCity high",
+        context=inactive_river,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.reason == "deterministic_qualitative_guidance"
+    assert "Use the sliders or number boxes" not in outcome.answer.answer
+    assert "Improve until" in outcome.answer.answer
+    assert "Keep constant at" in outcome.answer.answer
+    assert "negative scale" in outcome.answer.answer
+
+
+def test_ui_save_howto_remains_intact() -> None:
+    """Pure UI how-to questions still return the interface instructions."""
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "How do I save a solution?",
+        context=_RIVER_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert "bookmark icon" in outcome.answer.answer
