@@ -106,6 +106,16 @@ CONCEPTS: tuple[Concept, ...] = (
         strict=True,
     ),
     Concept(
+        "impact_analysis",
+        re.compile(r"\bimpact\s+analysis\b|\btrade-?off\s+rank\w*|\bminor\s+trade-?offs?\b", re.IGNORECASE),
+        "Impact analysis ranks objectives by their local KKT multiplier magnitudes at the current solution: "
+        "active objectives influence local trade-offs, while inactive ones have little impact here. Trade-off "
+        "ranking orders the remaining active objectives from strongest to weakest impairment (strong, moderate, "
+        "or slight) when improving a chosen target objective by one unit.",
+        ("explanation_availability",),
+        strict=True,
+    ),
+    Concept(
         "tradeoffs",
         re.compile(r"\btrade-?offs?\b|\b(?:lagrange\s+)?multipliers?\b|\bactive\s+objectives?\b", re.IGNORECASE),
         "A trade-off estimate is a local exchange rate between two objectives at one solution: improving one "

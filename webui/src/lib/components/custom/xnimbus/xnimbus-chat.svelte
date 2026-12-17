@@ -1,4 +1,6 @@
 <script module lang="ts">
+	export type { StepMoveClass } from './apply-draft-move';
+
 	/** A cited objective value the page can point at (research note I8: sources next to each sentence). */
 	export interface SourceSelection {
 		solutionIndex: number;
@@ -13,6 +15,7 @@
 	import Textarea from '$lib/components/ui/textarea/textarea.svelte';
 	import { api } from '$lib/api/client';
 	import type { components } from '$lib/api/client-types';
+	import type { StepMoveClass } from './apply-draft-move';
 	import { glossed } from './glossary';
 
 	type AnswerClaim = components['schemas']['AnswerClaim'];
@@ -25,13 +28,6 @@
 		symbol: string;
 		name: string;
 		confidence: 'high' | 'medium';
-	}
-
-	interface StepMoveClass {
-		symbol: string;
-		name: string;
-		nimbus_class: string;
-		level?: number | null;
 	}
 
 	interface PartnerProjection {
@@ -98,7 +94,9 @@
 		participantId?: string | null;
 		studyCondition?: 'A' | 'B' | null;
 		lockLocalModel?: boolean;
+		fullHeight?: boolean;
 		onSourceSelect?: (source: SourceSelection) => void;
+		onApplyDraftMove?: (classification: StepMoveClass[]) => void;
 	}
 
 	interface AnswerParts {
@@ -154,7 +152,9 @@
 		participantId = null,
 		studyCondition = null,
 		lockLocalModel = false,
-		onSourceSelect
+		fullHeight = false,
+		onSourceSelect,
+		onApplyDraftMove
 	}: Props = $props();
 	let question = $state('');
 	let isSending = $state(false);
@@ -167,6 +167,7 @@
 	let isLoadingModels = $state(true);
 	let loadingModelLabel = $state<string | null>(null);
 	let expandedTables = $state<Record<number, boolean>>({});
+	let appliedMoves = $state<Record<number, boolean>>({});
 	let activation = 0;
 	let chatGeneration = 0;
 	let lastProblemId: number | null = null;
@@ -184,9 +185,10 @@
 			(!cloudSelected || cloudConsent)
 	);
 	let starterQuestions = $derived([
+		`Show impact analysis for solution ${solutionIndex + 1}`,
 		`Explain solution ${solutionIndex + 1} in plain language`,
-		`What inputs produced solution ${solutionIndex + 1}?`,
-		`Which objectives have active trade-offs in solution ${solutionIndex + 1}?`
+		`Which objectives have active trade-offs in solution ${solutionIndex + 1}?`,
+		`What inputs produced solution ${solutionIndex + 1}?`
 	]);
 
 	$effect(() => {
@@ -197,7 +199,14 @@
 		conversationId = null;
 		messages = [];
 		expandedTables = {};
+		appliedMoves = {};
 		isSending = false;
+	});
+
+	$effect(() => {
+		stateId;
+		solutionIndex;
+		appliedMoves = {};
 	});
 
 	onMount(async () => {
@@ -405,6 +414,7 @@
 		conversationId = null;
 		messages = [];
 		expandedTables = {};
+		appliedMoves = {};
 		error = null;
 		isSending = false;
 	}
@@ -478,9 +488,12 @@
 	{@render sourceChips(factsFor(claim, response))}
 {/snippet}
 
-{#snippet draftMoveCard(move: DraftMove, isStale: boolean, msgStateId: number, msgSolIdx: number)}
-	{@const pill = localityPill(move.locality_tier)}
+{#snippet draftMoveCard(move: DraftMove, isStale: boolean, msgStateId: number, msgSolIdx: number, msgIndex: number)}
+	{@const pill = move.is_local_estimate
+		? localityPill(move.locality_tier)
+		: { text: 'Preference suggestion', tone: 'border-sky-200 bg-sky-50 text-sky-800' }}
 	{@const [goalCur, goalTgt] = fmtPair(move.current_value, move.target_value)}
+	{@const isApplied = Boolean(appliedMoves[msgIndex])}
 	<div class="mt-2 rounded-md border border-slate-300 bg-white p-2.5 text-xs" aria-label="Draft move to test">
 		{#if isStale}
 			<p class="mb-1.5 rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
@@ -499,22 +512,28 @@
 				</dd>
 			</div>
 			<div>
-				<dt class="text-[11px] font-medium text-slate-500">
-					{move.mutually_exclusive_options
-						? 'Estimated local trade-off (mutually exclusive single-partner options)'
-						: 'Estimated local trade-off'}
-				</dt>
-				<dd class="space-y-0.5 tabular-nums text-slate-800">
-					{#each move.projections as proj, projIdx (proj.symbol)}
-						{@const [pCur, pEst] = fmtPair(proj.current, proj.estimated)}
-						<p>
-							{#if move.mutually_exclusive_options}
-								<strong>Option {projIdx + 1}:</strong>{' '}
-							{/if}
-							{proj.name}: {pCur} → ≈{pEst} ({fmtSigned(proj.delta)})
-						</p>
-					{/each}
-				</dd>
+				{#if move.projections.length > 0}
+					<dt class="text-[11px] font-medium text-slate-500">
+						{move.mutually_exclusive_options
+							? 'Estimated local trade-off (mutually exclusive single-partner options)'
+							: 'Estimated local trade-off'}
+					</dt>
+					<dd class="space-y-0.5 tabular-nums text-slate-800">
+						{#each move.projections as proj, projIdx (proj.symbol)}
+							{@const [pCur, pEst] = fmtPair(proj.current, proj.estimated)}
+							<p>
+								{#if move.mutually_exclusive_options}
+									<strong>Option {projIdx + 1}:</strong>{' '}
+								{/if}
+								{proj.name}: {pCur} → ≈{pEst} ({fmtSigned(proj.delta)})
+							</p>
+						{/each}
+					</dd>
+				{:else}
+					<p class="text-[11px] text-slate-600">
+						Local KKT trade-off rates are unavailable for this move; clicking Iterate computes exact solver values.
+					</p>
+				{/if}
 			</div>
 			{#if move.ceteris_paribus_objectives.length > 0}
 				<p class="text-[11px] text-slate-600">
@@ -522,7 +541,10 @@
 				</p>
 			{/if}
 			{#if move.warnings.length > 0}
-				<div class="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+				<div
+					role="alert"
+					class="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-950"
+				>
 					{#each move.warnings as warn, warnIdx (warnIdx)}
 						<p>{warn}</p>
 					{/each}
@@ -554,10 +576,35 @@
 				</div>
 			{/if}
 		</dl>
-		<p class="mt-2 border-t border-slate-100 pt-1.5 text-[11px] text-slate-600">
-			This chat is read-only. Adjust these levels in the XNIMBUS panel if they fit your priorities, then click
-			<strong>Iterate</strong> to compute the real solver solution.
-		</p>
+		{#if onApplyDraftMove && move.classification.length > 0}
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+				<Button
+					type="button"
+					size="sm"
+					variant={isApplied ? 'secondary' : 'default'}
+					disabled={isStale}
+					title={isStale
+						? `Switch back to state ${msgStateId}, solution ${msgSolIdx + 1} to apply this move`
+						: 'Copy these suggested classification values into the left XNIMBUS preference sliders'}
+					onclick={() => {
+						onApplyDraftMove?.(move.classification);
+						appliedMoves = { ...appliedMoves, [msgIndex]: true };
+					}}
+				>
+					{isApplied ? 'Applied to preference panel' : 'Apply to preference panel'}
+				</Button>
+				<span class="text-[11px] text-slate-600">
+					{isApplied
+						? 'Sliders updated — review them on the left, then click Iterate.'
+						: 'Prefills sliders only; click Iterate to compute new solutions.'}
+				</span>
+			</div>
+		{:else}
+			<p class="mt-2 border-t border-slate-100 pt-1.5 text-[11px] text-slate-600">
+				This chat is read-only. Adjust these levels in the XNIMBUS panel if they fit your priorities, then click
+				<strong>Iterate</strong> to compute the real solver solution.
+			</p>
+		{/if}
 	</div>
 {/snippet}
 
@@ -607,7 +654,12 @@
 	</div>
 {/snippet}
 
-<section class="rounded-lg border bg-white p-3 shadow-sm" aria-labelledby="xnimbus-chat-title">
+<section
+	class={fullHeight
+		? 'flex h-[calc(100vh-3.5rem)] flex-col rounded-lg border bg-white p-3 shadow-sm'
+		: 'rounded-lg border bg-white p-3 shadow-sm'}
+	aria-labelledby="xnimbus-chat-title"
+>
 	<div class="mb-2 flex items-center justify-between gap-2">
 		<h2 id="xnimbus-chat-title" class="text-sm font-semibold">Ask about solution {solutionIndex + 1}</h2>
 		<div class="flex items-center gap-2">
@@ -655,11 +707,14 @@
 		{/if}
 	</div>
 
-	<div class="mb-3 max-h-96 space-y-2 overflow-y-auto" aria-live="polite">
+	<div
+		class={fullHeight ? 'mb-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1' : 'mb-3 max-h-96 space-y-2 overflow-y-auto'}
+		aria-live="polite"
+	>
 		{#if messages.length === 0}
 			<p class="text-xs text-gray-500">
-				Ask in plain language about objective values, decision inputs, comparisons, or local trade-off steps.
-				Every answer is checked against computed DESDEO data.
+				Ask in plain language about impact analysis, trade-off rankings, objective values, decision inputs, or
+				preference steps. Every answer is checked against computed DESDEO data.
 			</p>
 			{#if stateId !== null}
 				<div class="flex flex-wrap gap-1 pt-1" aria-label="Starter questions">
@@ -717,7 +772,7 @@
 
 						<!-- Chunk 2: At most ONE primary structured block (Draft Move card OR Mini-Table) -->
 						{#if pres?.draft_move}
-							{@render draftMoveCard(pres.draft_move, isStale, response.state_id, response.solution_index)}
+							{@render draftMoveCard(pres.draft_move, isStale, response.state_id, response.solution_index, index)}
 						{:else if pres?.data_table}
 							{@render miniTable(pres.data_table, index)}
 						{/if}

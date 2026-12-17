@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from desdeo.api.evidence import EvidenceContext, EvidenceFact
 from desdeo.api.fact_text import num, pair, signed
+from desdeo.api.nl_normalize import normalize_query
 
 NimbusClassLabel = Literal["Improve freely", "Improve until", "Keep constant at", "Impair until", "Change freely"]
 LocalityTier = Literal["local", "rough_local", "capped_exploratory"]
@@ -81,6 +83,14 @@ _GOOD_DIR_HINT = re.compile(rf"(?:{_IMPROVE_VERBS}|\bgood\b|\bbest\b)", re.IGNOR
 _WORSEN_QUAL_HINT = re.compile(_WORSEN_VERBS, re.IGNORECASE)
 _QUALITATIVE_STEP_FRACTION = 0.02
 _DEFAULT_QUALITATIVE_STEP = 0.05
+_MORE_STEP_FRACTION = 0.05
+_MORE_DEFAULT_STEP = 0.10
+_MORE_IMPROVE_HINT = re.compile(
+    r"\b(?:(?:improv|worsen|relax|increas|decreas|rais|lower|reduc|push|boost)\w*(?:\s+\S+){0,4}\s+"
+    r"(?:more|further|higher|lower|better|again)"
+    r"|more\s+improvement|even\s+(?:better|higher|lower)|push\s+(?:it|this)\s+(?:higher|lower|further))\b",
+    re.IGNORECASE,
+)
 
 
 class StepMoveClass(BaseModel):
@@ -523,6 +533,7 @@ def _check_target_bounds(
     cited = [target.value_evidence_id, *([prob_eid] if prob_eid else [])]
     if target.ideal is not None and target.sigma * (target_val - target.ideal) > eps:
         headroom = max(0.0, target.sigma * (target.ideal - target.current))
+        bound_dir = "higher than" if target.maximize else "lower than"
         follow = (
             [f"What happens if I improve {target.name} by {num(min(headroom, 0.05 * span))}?"]
             if headroom > _NO_CHANGE_REL_TOL * span
@@ -530,7 +541,7 @@ def _check_target_bounds(
         )
         return _abstain(
             "target_exceeds_ideal",
-            f"{num(target_val)} is beyond {target.name}'s ideal value of {num(target.ideal)} "
+            f"Warning: {num(target_val)} is {bound_dir} {target.name}'s ideal value of {num(target.ideal)} "
             f"(current value {num(target.current)}, maximum improvement headroom {num(headroom)}). "
             f"To push {target.name} as far as possible, classify it as Improve freely in XNIMBUS and click Iterate.",
             follow,
@@ -538,9 +549,10 @@ def _check_target_bounds(
         )
     if target.nadir is not None and target.sigma * (target.nadir - target_val) > eps:
         headroom = max(0.0, target.sigma * (target.current - target.nadir))
+        bound_dir = "lower than" if target.maximize else "higher than"
         return _abstain(
             "target_worse_than_nadir",
-            f"{num(target_val)} is past {target.name}'s nadir value of {num(target.nadir)} "
+            f"Warning: {num(target_val)} is {bound_dir} {target.name}'s nadir value of {num(target.nadir)} "
             f"(current value {num(target.current)}, relaxation headroom {num(headroom)}). "
             f"You can classify {target.name} as Change freely in XNIMBUS and click Iterate.",
             [f"What are the ideal and nadir bounds for {target.name}?"],
@@ -586,15 +598,21 @@ def _project_partner(
         headroom_worsen = max(0.0, partner.sigma * (partner.current - partner.nadir))
         max_step = headroom_worsen / abs(rate)
         clamped = partner.nadir
+        nadir_dir = "lower than" if partner.maximize else "higher than"
         bound_warning = (
-            f"Reaches {partner.name}'s nadir ({num(partner.nadir)}) - linearly allows at most "
-            f"{num(max_step)} change in {target.name} via {partner.name} alone."
+            f"Warning: estimated {partner.name} ({num(est_j)}) is {nadir_dir} its nadir ({num(partner.nadir)}) — "
+            f"clamped to {num(partner.nadir)} (Change freely); linearly allows at most {num(max_step)} change in "
+            f"{target.name} via {partner.name} alone."
         )
     elif partner.ideal is not None and partner.sigma * (est_j - partner.ideal) > eps_j:
         headroom_imp = max(0.0, partner.sigma * (partner.ideal - partner.current))
         max_step = headroom_imp / abs(rate)
         clamped = partner.ideal
-        bound_warning = f"Reaches {partner.name}'s ideal ({num(partner.ideal)}) - capped at the problem limit."
+        ideal_dir = "higher than" if partner.maximize else "lower than"
+        bound_warning = (
+            f"Warning: estimated {partner.name} ({num(est_j)}) is {ideal_dir} its ideal ({num(partner.ideal)}) — "
+            f"clamped to the problem limit ({num(partner.ideal)}, Improve freely)."
+        )
 
     return (
         PartnerProjection(
@@ -772,6 +790,9 @@ def _format_step_summary(  # noqa: PLR0913 - structured formatting helper
         details.append(
             "This is a relatively large step for a local linear estimate, so the true solver values may differ."
         )
+    for proj in projections:
+        if proj.bound_warning:
+            details.append(proj.bound_warning)
     return lead, details
 
 
@@ -1264,6 +1285,76 @@ def _qualitative_active_move(  # noqa: PLR0913 - structured advisor assembly hel
     )
 
 
+def _build_non_kkt_classification(
+    objs: dict[str, _ObjInfo],
+    target: _ObjInfo,
+    suggested_val: float,
+    keep_syms: list[str],
+    worsen_candidates: list[_ObjInfo],
+) -> list[StepMoveClass]:
+    """Build a valid NIMBUS classification even when KKT multipliers are unavailable."""
+    tol = _NO_CHANGE_REL_TOL * (target.span or 1.0)
+    target_at_ideal = target.ideal is not None and abs(suggested_val - target.ideal) <= tol
+    first_worsen = next(
+        (
+            cand
+            for cand in worsen_candidates
+            if cand.nadir is None
+            or max(0.0, cand.sigma * (cand.current - cand.nadir)) > _BOUND_REL_EPS * (cand.span or 1.0)
+        ),
+        worsen_candidates[0] if worsen_candidates else None,
+    )
+    classes: list[StepMoveClass] = []
+    for sym, info in objs.items():
+        if sym == target.symbol:
+            classes.append(
+                StepMoveClass(
+                    symbol=sym,
+                    name=info.name,
+                    nimbus_class="Improve freely" if target_at_ideal else "Improve until",
+                    level=None if target_at_ideal else round(suggested_val, 4),
+                )
+            )
+        elif sym in keep_syms:
+            classes.append(
+                StepMoveClass(
+                    symbol=sym,
+                    name=info.name,
+                    nimbus_class="Keep constant at",
+                    level=round(info.current, 4),
+                )
+            )
+        elif first_worsen is not None and sym == first_worsen.symbol:
+            info_tol = _NO_CHANGE_REL_TOL * (info.span or 1.0)
+            if info.nadir is not None:
+                headroom_worsen = max(0.0, info.sigma * (info.current - info.nadir))
+                relax_mag = min(0.05 * (info.span or 1.0), headroom_worsen)
+                if headroom_worsen <= info_tol or abs(headroom_worsen - relax_mag) <= info_tol:
+                    classes.append(StepMoveClass(symbol=sym, name=info.name, nimbus_class="Change freely", level=None))
+                else:
+                    worsen_level = info.current - info.sigma * relax_mag
+                    classes.append(
+                        StepMoveClass(
+                            symbol=sym,
+                            name=info.name,
+                            nimbus_class="Impair until",
+                            level=round(worsen_level, 4),
+                        )
+                    )
+            else:
+                classes.append(StepMoveClass(symbol=sym, name=info.name, nimbus_class="Change freely", level=None))
+        else:
+            classes.append(
+                StepMoveClass(
+                    symbol=sym,
+                    name=info.name,
+                    nimbus_class="Keep constant at",
+                    level=round(info.current, 4),
+                )
+            )
+    return classes
+
+
 def _qualitative_fallback_guidance(  # noqa: PLR0913 - formats non-KKT qualitative guidance
     *,
     target: _ObjInfo,
@@ -1276,6 +1367,7 @@ def _qualitative_fallback_guidance(  # noqa: PLR0913 - formats non-KKT qualitati
     prob_eid: str | None,
     delta_mag: float,
     sol_num: int,
+    extra_warnings: list[str] | None = None,
 ) -> StepAdvisorResult:
     suggested_val = target.current + target.sigma * delta_mag
     cur_t, sug_t = pair(target.current, suggested_val)
@@ -1318,6 +1410,8 @@ def _qualitative_fallback_guidance(  # noqa: PLR0913 - formats non-KKT qualitati
         )
     if scale_note := _negated_cost_note(mentioned_objs):
         details.append(scale_note)
+    warnings = list(extra_warnings or [])
+    details.extend(warnings)
 
     cited = list(
         dict.fromkeys(
@@ -1328,17 +1422,247 @@ def _qualitative_fallback_guidance(  # noqa: PLR0913 - formats non-KKT qualitati
             ]
         )
     )
+    classification = _build_non_kkt_classification(objs, target, suggested_val, keep_syms, seen_worsen)
+    draft_move = DraftMove(
+        target_symbol=target.symbol,
+        target_name=target.name,
+        target_maximize=target.maximize,
+        current_value=target.current,
+        target_value=suggested_val,
+        delta=target.sigma * delta_mag,
+        locality_tier="local",
+        rho_max=abs(target.sigma * delta_mag) / target.span if target.span else 0.0,
+        projections=[],
+        mutually_exclusive_options=False,
+        ceteris_paribus_objectives=[],
+        classification=classification,
+        warnings=warnings,
+        calculation_steps=[],
+        cited_evidence_ids=cited,
+        is_local_estimate=False,
+    )
     return StepAdvisorResult(
         handled=True,
-        move=None,
+        move=draft_move,
         summary_text=summary,
         detail_sentences=details,
         abstention_reason="qualitative_guidance",
         follow_up_questions=[
+            f"Improve {target.name} more",
             f"Which objectives are active in solution {sol_num}?",
             f"Explain solution {sol_num} in plain language",
         ],
         cited_evidence_ids=cited,
+    )
+
+
+def resolve_objective_from_history(
+    history: Sequence[Any],
+    context: EvidenceContext,
+    focus_solution_index: int | None = None,
+) -> tuple[str | None, float | None]:
+    """Return ``(symbol, last_suggested_target)`` from prior turns, normalizing aliases first."""
+    objs, _ = _load_objectives(context, focus_solution_index)
+    if not objs or not history:
+        return None, None
+    for turn in reversed(history):
+        raw = str(getattr(turn, "content", "") or "")
+        if not raw.strip():
+            continue
+        role = getattr(turn, "role", "user")
+        if role == "assistant":
+            for sym, info in objs.items():
+                name_pat = "|".join(re.escape(t) for t in (info.name, sym) if t)
+                if match := re.search(
+                    rf"\b(?:moving|set|classif(?:y|ied))\s+(?:{name_pat})\s+"
+                    rf"(?:from\s+{_NUMBER}\s+to|to\s+(?:Improve|Impair)\s+until)\s+({_NUMBER})",
+                    raw,
+                    re.IGNORECASE,
+                ):
+                    return sym, float(match.group(1))
+        normalized = normalize_query(raw, context.facts).text
+        mentions = _find_mentioned(normalized, objs)
+        if mentions:
+            return mentions[0][0], None
+    return None, None
+
+
+def _compute_escalated_delta(
+    target: _ObjInfo,
+    prev_target: float | None,
+    *,
+    improve: bool,
+) -> tuple[float, list[str]]:
+    """Compute progressive step magnitude toward ideal/nadir plus explicit clamp warnings if exceeded."""
+    span = target.span or 1.0
+    step_inc = _MORE_STEP_FRACTION * span if target.span is not None else _MORE_DEFAULT_STEP
+    headroom = (
+        max(0.0, target.sigma * (target.ideal - target.current))
+        if improve and target.ideal is not None
+        else max(0.0, target.sigma * (target.current - target.nadir))
+        if not improve and target.nadir is not None
+        else None
+    )
+    if prev_target is not None:
+        prev_signed = prev_target - target.current
+        same_dir = (target.sigma * prev_signed > 0) if improve else (target.sigma * prev_signed < 0)
+        if same_dir:
+            prev_mag = abs(prev_signed)
+            desired = max(prev_mag * 2.0, prev_mag + step_inc)
+        else:
+            desired = step_inc
+    else:
+        desired = step_inc
+
+    warnings: list[str] = []
+    if headroom is not None and desired > headroom + _BOUND_REL_EPS * span:
+        bound_val = target.ideal if improve else target.nadir
+        bound_word = "ideal" if improve else "nadir"
+        bound_dir = (
+            ("higher than" if target.maximize else "lower than")
+            if improve
+            else ("lower than" if target.maximize else "higher than")
+        )
+        warnings.append(
+            f"Warning: pushing {target.name} further would go {bound_dir} its {bound_word} value of "
+            f"{num(bound_val)} (remaining headroom {num(headroom)})."
+        )
+        return headroom, warnings
+    return desired, warnings
+
+
+def advise_more_improvement(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None = None,
+    history: Sequence[Any] = (),
+) -> StepAdvisorResult | None:
+    """Handle multi-turn 'improve more' / 'push higher' requests with KKT trade-offs and bound warnings."""
+    if not _MORE_IMPROVE_HINT.search(message) or re.search(rf"\b{_NUMBER}\b", message):
+        return None
+    objs, prob_eid = _load_objectives(context, focus_solution_index)
+    if not objs:
+        return None
+
+    sol_idx = 0 if focus_solution_index is None else focus_solution_index
+    sol_num = sol_idx + 1
+    mentions = _find_mentioned(message, objs)
+    prev_sym, prev_target = resolve_objective_from_history(history, context, focus_solution_index)
+
+    target_sym = mentions[0][0] if mentions else prev_sym
+    if target_sym is None or target_sym not in objs:
+        sample_chips = [f"Improve {o.name} more" for o in list(objs.values())[:3]]
+        return _abstain(
+            "missing_target_objective",
+            f"Which objective in solution {sol_num} would you like to improve further?",
+            sample_chips,
+            [prob_eid] if prob_eid else [],
+        )
+    if mentions and mentions[0][0] != prev_sym:
+        prev_target = None
+
+    target = objs[target_sym]
+    neg_cost = _is_negated_cost(target)
+    wants_worsen = bool(_WORSEN_QUAL_HINT.search(message)) or (
+        bool(_LOW_DIR_HINT.search(message)) and target.maximize and not neg_cost
+    )
+    improve = not wants_worsen
+
+    tol = _NO_CHANGE_REL_TOL * (target.span or 1.0)
+    bound_val = target.ideal if improve else target.nadir
+    bound_word = "ideal" if improve else "nadir"
+    headroom = (
+        max(0.0, target.sigma * (target.ideal - target.current))
+        if improve and target.ideal is not None
+        else max(0.0, target.sigma * (target.current - target.nadir))
+        if not improve and target.nadir is not None
+        else None
+    )
+    if headroom is not None and headroom <= tol and bound_val is not None:
+        cited = list(dict.fromkeys([target.value_evidence_id, *([prob_eid] if prob_eid else [])]))
+        action_word = "improved" if improve else "relaxed"
+        return _abstain(
+            "target_exceeds_ideal" if improve else "target_worse_than_nadir",
+            f"Warning: {target.name} is already at its {bound_word} value ({num(bound_val)}) in solution "
+            f"{sol_num}, so it cannot be {action_word} any further.",
+            [
+                f"Show impact analysis for solution {sol_num}",
+                f"What are the ideal and nadir bounds for {target.name}?",
+            ],
+            cited,
+        )
+
+    delta_mag, bound_warnings = _compute_escalated_delta(target, prev_target, improve=improve)
+    tradeoffs, active, active_eids, solver_err = _check_solver_and_tradeoffs(context, sol_idx)
+    mode_str: Literal["improve_by", "worsen_by"] = "improve_by" if improve else "worsen_by"
+    verb_str: Literal["improve", "worsen"] = "improve" if improve else "worsen"
+
+    if solver_err is None and target_sym in active:
+        req = _ParsedStepRequest(
+            target_symbol=target.symbol,
+            partner_symbol=None,
+            mode=mode_str,
+            amount=delta_mag,
+            verb_hint=verb_str,
+        )
+        partner_symbols, partner_err = _select_partner_symbols(
+            req=req,
+            target=target,
+            objs=objs,
+            active=active,
+            active_eids=active_eids,
+            tradeoffs=tradeoffs,
+            sol_num=sol_num,
+        )
+        if partner_err is None:
+            delta_i = target.sigma * delta_mag if improve else -target.sigma * delta_mag
+            projections, cited, proj_err = _compute_projections(
+                target=target,
+                partner_symbols=partner_symbols,
+                objs=objs,
+                tradeoffs=tradeoffs,
+                delta_i=delta_i,
+                prob_eid=prob_eid,
+                sol_num=sol_num,
+            )
+            if proj_err is None:
+                res = _finalize_draft_move(
+                    req=req,
+                    target=target,
+                    objs=objs,
+                    active=active,
+                    tradeoffs=tradeoffs,
+                    projections=projections,
+                    delta_i=delta_i,
+                    requested_target=target.current + delta_i,
+                    warnings=list(bound_warnings),
+                    cited=cited,
+                    sol_num=sol_num,
+                )
+                extra_followups = [
+                    f"Improve {target.name} more",
+                    f"Show trade-off ranking for {target.name}",
+                    *(f for f in res.follow_up_questions if f != f"Improve {target.name} more"),
+                ]
+                return res.model_copy(
+                    update={
+                        "detail_sentences": [*bound_warnings, *res.detail_sentences],
+                        "follow_up_questions": extra_followups[:3],
+                    }
+                )
+
+    return _qualitative_fallback_guidance(
+        target=target,
+        keep_syms=[],
+        relax_syms=[],
+        mentioned_objs=[target],
+        objs=objs,
+        active=active,
+        active_eids=active_eids,
+        prob_eid=prob_eid,
+        delta_mag=delta_mag,
+        sol_num=sol_num,
+        extra_warnings=bound_warnings,
     )
 
 
@@ -1348,7 +1672,11 @@ def advise_qualitative_preference(
     focus_solution_index: int | None = None,
 ) -> StepAdvisorResult | None:
     """Suggest concrete preference bounds for qualitative goal questions (e.g. 'keep A low but B high')."""
-    if not _QUALITATIVE_GOAL_HINT.search(message) or _UI_MECHANICS_HINT.search(message):
+    if (
+        _MORE_IMPROVE_HINT.search(message)
+        or not _QUALITATIVE_GOAL_HINT.search(message)
+        or _UI_MECHANICS_HINT.search(message)
+    ):
         return None
     objs, prob_eid = _load_objectives(context, focus_solution_index)
     mentions = _find_mentioned(message, objs) if objs else []

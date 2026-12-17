@@ -55,6 +55,10 @@
 	import type { Response } from './types';
 	import EndStateView from '../GNIMBUS/components/EndStateView.svelte';
 	import XNimbusChat, { type SourceSelection } from '$lib/components/custom/xnimbus/xnimbus-chat.svelte';
+	import {
+		applyDraftMoveToPreferences,
+		type StepMoveClass
+	} from '$lib/components/custom/xnimbus/apply-draft-move';
 	import { parseStudyMode } from '$lib/components/custom/xnimbus/study-mode';
 
 
@@ -634,6 +638,19 @@
 		current_preference = [...data.preferenceValues];
 	}
 
+	function handle_apply_draft_move(classification: StepMoveClass[]) {
+		if (!problem || chosen_solutions.length === 0) return;
+		if (mode === 'intermediate') {
+			mode = 'iterate';
+		}
+		current_preference = applyDraftMoveToPreferences(
+			problem,
+			classification,
+			selected_iteration_objectives,
+			current_preference
+		);
+	}
+
 	// Check if all objectives in a problem are twice differentiable
 	export function areAllObjectivesTwiceDifferentiable(problem: ProblemInfo | null): boolean {
 		if (!problem || !problem.objectives || problem.objectives.length === 0) {
@@ -713,23 +730,10 @@
 	</BaseLayout>
 {:else}
 	{@const studyMode = parseStudyMode(typeof window !== 'undefined' ? window.location.search : '')}
-	{#snippet explanationChat()}
-		{#if studyMode.showChat && problem && chosen_solutions.length > 0}
-			{@const selectedChatSolution = chosen_solutions[selectedIndexes[0] ?? 0]}
-			<XNimbusChat
-				problemId={problem.id}
-				stateId={selectedChatSolution?.state_id ?? null}
-				solutionIndex={selectedChatSolution?.solution_index ?? 0}
-				participantId={studyMode.participantId}
-				studyCondition={studyMode.condition}
-				lockLocalModel={studyMode.lockLocalModel}
-				onSourceSelect={(source) => showChatSource(selectedChatSolution?.state_id ?? null, source)}
-			/>
-		{/if}
-	{/snippet}
 	<BaseLayout
 		showLeftSidebar={!!problem}
-		showRightSidebar={areAllObjectivesTwiceDifferentiable(problem)}
+		showRightSidebar={studyMode.showStaticExplanations ? areAllObjectivesTwiceDifferentiable(problem) : !!problem}
+		rightSidebarWidth={studyMode.showStaticExplanations ? 'auto' : '26rem'}
 		bottomPanelTitle={selected_type_solutions_label}
 	>
 		{#snippet leftSidebar()}
@@ -884,22 +888,38 @@
 			{/if}
 		{/snippet}
 		{#snippet rightSidebar()}
-			{#if problem && chosen_solutions.length > 0 && selected_type_solutions === 'current'}
-				<AdvancedSidebar
-					{problem}
-					preferenceValues={current_preference}
-					solutions={chosen_solutions}
-					multipliers={current_multipliers ? current_multipliers[selectedIndexes[0]] : null}
-					tradeoffs={current_tradeoffs ? current_tradeoffs[selectedIndexes[0]] : null}
-					activeObjectives={current_active_objectives ? current_active_objectives[selectedIndexes[0]] : []}	
-					currentObjectiveValues={current_objective_values}
-					selectedSolutions={selectedIndexes}
-					selectedObjectiveSymbol={selected_objective_symbol}
-					handleObjectiveClick={handle_selected_objective_change}
-					selectedTradeoffSymbol={selected_tradeoff_symbol}
-					handleTradeoffClick={handle_selected_tradeoff_change}
-					explanationChat={studyMode.showChat ? explanationChat : undefined}
-				/>
+			{#if studyMode.showStaticExplanations}
+				{#if problem && chosen_solutions.length > 0 && selected_type_solutions === 'current'}
+					<AdvancedSidebar
+						{problem}
+						preferenceValues={current_preference}
+						solutions={chosen_solutions}
+						multipliers={current_multipliers ? current_multipliers[selectedIndexes[0]] : null}
+						tradeoffs={current_tradeoffs ? current_tradeoffs[selectedIndexes[0]] : null}
+						activeObjectives={current_active_objectives ? current_active_objectives[selectedIndexes[0]] : []}
+						currentObjectiveValues={current_objective_values}
+						selectedSolutions={selectedIndexes}
+						selectedObjectiveSymbol={selected_objective_symbol}
+						handleObjectiveClick={handle_selected_objective_change}
+						selectedTradeoffSymbol={selected_tradeoff_symbol}
+						handleTradeoffClick={handle_selected_tradeoff_change}
+					/>
+				{/if}
+			{:else if studyMode.showChat && problem && chosen_solutions.length > 0}
+				{@const selectedChatSolution = chosen_solutions[selectedIndexes[0] ?? 0]}
+				<div class="h-full p-2">
+					<XNimbusChat
+						problemId={problem.id}
+						stateId={selectedChatSolution?.state_id ?? null}
+						solutionIndex={selectedChatSolution?.solution_index ?? 0}
+						participantId={studyMode.participantId}
+						studyCondition={studyMode.condition}
+						lockLocalModel={studyMode.lockLocalModel}
+						fullHeight={true}
+						onSourceSelect={(source) => showChatSource(selectedChatSolution?.state_id ?? null, source)}
+						onApplyDraftMove={handle_apply_draft_move}
+					/>
+				</div>
 			{/if}
 		{/snippet}
 	</BaseLayout>

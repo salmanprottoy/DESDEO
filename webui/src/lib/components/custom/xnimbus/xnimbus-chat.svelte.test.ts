@@ -651,4 +651,95 @@ describe('XNimbusChat', () => {
 		await new Promise((r) => setTimeout(r, 20));
 		expect(screen.queryByText('Stale answer that must be discarded.')).toBeNull();
 	});
+
+	it('applies a Draft Move classification to the preference panel, disables when stale, and renders bound warnings as alerts', async () => {
+		const onApplyDraftMove = vi.fn();
+		const classification = [
+			{ symbol: 'f_1', name: 'WQCity', nimbus_class: 'Improve freely', level: null },
+			{ symbol: 'f_3', name: 'RFish', nimbus_class: 'Impair until', level: 4.1 }
+		];
+		api.chat.mockResolvedValueOnce(
+			ok({
+				answer: 'In solution 1, pushing WQCity higher reaches its ideal limit.',
+				claims: [
+					{
+						text: 'In solution 1, pushing WQCity higher reaches its ideal limit.',
+						claim_type: 'objective_value',
+						role: 'guidance',
+						evidence_ids: ['f1']
+					}
+				],
+				evidence: [],
+				uncertainty: 'none',
+				follow_up_questions: ['Improve WQCity more'],
+				status: 'verified',
+				intent: 'what_if',
+				verified: true,
+				conversation_id: 5,
+				state_id: 42,
+				solution_index: 0,
+				model_profile: null,
+				presentation: {
+					is_local_estimate: false,
+					draft_move: {
+						target_symbol: 'f_1',
+						target_name: 'WQCity',
+						target_maximize: true,
+						current_value: 6.18,
+						target_value: 6.34,
+						delta: 0.16,
+						locality_tier: 'local',
+						rho_max: 0.1,
+						projections: [],
+						mutually_exclusive_options: false,
+						ceteris_paribus_objectives: [],
+						classification,
+						warnings: ['Warning: pushing WQCity further would go higher than its ideal value of 6.34.'],
+						calculation_steps: [],
+						is_local_estimate: false
+					}
+				}
+			})
+		);
+
+		const { rerender } = render(XNimbusChat, {
+			problemId: 7,
+			stateId: 42,
+			solutionIndex: 0,
+			fullHeight: true,
+			onApplyDraftMove
+		});
+
+		const modelSelect = await screen.findByLabelText('Language model');
+		await fireEvent.change(modelSelect, { target: { value: '' } });
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'Improve WQCity more' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+		expect(await screen.findByText('Preference suggestion')).toBeTruthy();
+		expect(screen.queryByText(/· local estimate/)).toBeNull();
+		const alertBox = screen.getByRole('alert');
+		expect(alertBox.textContent).toContain('higher than its ideal value of 6.34');
+
+		const applyBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Apply to preference panel' });
+		expect(applyBtn.disabled).toBe(false);
+		await fireEvent.click(applyBtn);
+
+		expect(onApplyDraftMove).toHaveBeenCalledTimes(1);
+		expect(onApplyDraftMove).toHaveBeenCalledWith(classification);
+		expect(await screen.findByRole('button', { name: 'Applied to preference panel' })).toBeTruthy();
+		expect(screen.getByText(/Sliders updated/)).toBeTruthy();
+
+		// Switching solution marks the card stale and disables the Apply button.
+		await rerender({
+			problemId: 7,
+			stateId: 42,
+			solutionIndex: 1,
+			fullHeight: true,
+			onApplyDraftMove
+		});
+		const staleApplyBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Apply to preference panel' });
+		expect(staleApplyBtn.disabled).toBe(true);
+	});
 });

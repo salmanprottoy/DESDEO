@@ -58,6 +58,7 @@ from desdeo.api.grounded_prose import (
     prose_violation,
     unit_violation,
 )
+from desdeo.api.impact_analysis import advise_impact_analysis, is_impact_analysis_query
 from desdeo.api.intent_check import (
     REFUSAL_REASONS,
     configured_intent_check,
@@ -75,7 +76,13 @@ from desdeo.api.reason_selection import (
     selection_prompt,
     selection_schema,
 )
-from desdeo.api.step_advisor import DraftMove, StepAdvisorResult, advise_qualitative_preference, advise_step
+from desdeo.api.step_advisor import (
+    DraftMove,
+    StepAdvisorResult,
+    advise_more_improvement,
+    advise_qualitative_preference,
+    advise_step,
+)
 from desdeo.api.typo_correction import correct_typos
 
 Intent = Literal[
@@ -616,6 +623,7 @@ class GroundedChatService:
         intent: Intent,
         context: EvidenceContext,
         profile: ModelProfile | None,
+        history: Sequence[HistoryTurn] = (),
         focus_solution_index: int | None,
         model_writes_reasons: bool,
     ) -> ChatOutcome | None:
@@ -626,9 +634,12 @@ class GroundedChatService:
                 return self._select_reasons(message, context, profile, focus_solution_index, server=early)
             return early
         if intent in {"what_if", "calculation", "explanation", "unsupported"} and (
-            step_outcome := _step_advisor_outcome(message, context, focus_solution_index)
+            outcome := (
+                _impact_analysis_outcome(message, context, focus_solution_index, history)
+                or _step_advisor_outcome(message, context, focus_solution_index, history)
+            )
         ):
-            return step_outcome
+            return outcome
         if _tradeoffs_unavailable_for(message, context, intent=intent, focus_solution_index=focus_solution_index):
             # XNIMBUS itself reports no reliable trade-offs here, so true but unrelated facts (raw multipliers,
             # problem context) must not be presented as an answer. Decided before, and independent of, the model.
@@ -689,6 +700,7 @@ class GroundedChatService:
             intent=intent,
             context=context,
             profile=profile,
+            history=history,
             focus_solution_index=focus_solution_index,
             model_writes_reasons=model_writes_reasons,
         ):
@@ -1495,17 +1507,104 @@ def _tradeoff_pair_fact(
     )
 
 
+def _impact_analysis_outcome(
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None,
+    history: Sequence[HistoryTurn] = (),
+) -> ChatOutcome | None:
+    """Answer XNIMBUS Impact Analysis and Trade-off Ranking questions deterministically."""
+    if not is_impact_analysis_query(message):
+        return None
+    res = advise_impact_analysis(message, context, focus_solution_index, history)
+    if res is None or not res.cited_evidence_ids:
+        return None
+    claim_type: ClaimType = (
+        "explanation_availability"
+        if res.kind == "unavailable"
+        else "tradeoff"
+        if res.kind == "tradeoff_ranking"
+        else "lagrange_multiplier"
+    )
+    claims = [
+        AnswerClaim(
+            text=text,
+            claim_type=claim_type,
+            role="interpretation",
+            evidence_ids=res.cited_evidence_ids,
+        )
+        for text in [res.summary_text, *res.detail_sentences]
+    ]
+    full_text = " ".join(claim.text for claim in claims)
+    presentation = build_presentation(
+        cited_evidence_ids=res.cited_evidence_ids,
+        context=context,
+        data_table=res.data_table,
+        focus_solution_index=focus_solution_index,
+        is_local_estimate=res.is_local_estimate,
+    )
+    return ChatOutcome(
+        answer=GroundedAnswer(
+            answer=full_text,
+            claims=claims,
+            uncertainty="none" if res.kind != "unavailable" else "partial",
+            follow_up_questions=res.follow_up_questions,
+        ),
+        status="verified" if res.kind != "unavailable" else "abstained",
+        intent="calculation",
+        reason=f"deterministic_impact_analysis:{res.kind}",
+        cited_evidence_ids=res.cited_evidence_ids,
+        presentation=presentation,
+    )
+
+
 def _step_advisor_outcome(
     message: str,
     context: EvidenceContext,
     focus_solution_index: int | None,
+    history: Sequence[HistoryTurn] = (),
 ) -> ChatOutcome | None:
     """Compute a deterministic local KKT step estimate and Draft Move card (Pillar 2)."""
-    result = advise_step(message, context, focus_solution_index) or advise_qualitative_preference(
-        message, context, focus_solution_index
+    result = (
+        advise_step(message, context, focus_solution_index)
+        or advise_qualitative_preference(message, context, focus_solution_index)
+        or advise_more_improvement(message, context, focus_solution_index, history)
     )
     if result is None:
         return None
+    if result.abstention_reason == "qualitative_guidance" and result.cited_evidence_ids:
+        claims = [
+            AnswerClaim(
+                text=text,
+                claim_type="objective_value",
+                role="guidance",
+                evidence_ids=result.cited_evidence_ids,
+            )
+            for text in [result.summary_text, *result.detail_sentences]
+        ]
+        full_text = " ".join(claim.text for claim in claims)
+        presentation = (
+            build_presentation(
+                cited_evidence_ids=result.cited_evidence_ids,
+                context=context,
+                draft_move=result.move,
+            )
+            if result.move is not None
+            else None
+        )
+        return ChatOutcome(
+            answer=GroundedAnswer(
+                answer=full_text,
+                claims=claims,
+                uncertainty="none",
+                follow_up_questions=result.follow_up_questions,
+            ),
+            status="verified",
+            intent="what_if",
+            reason="deterministic_qualitative_guidance",
+            cited_evidence_ids=result.cited_evidence_ids,
+            presentation=presentation,
+        )
     if result.move is None:
         if result.abstention_reason == "no_change_needed" and result.cited_evidence_ids:
             claim = AnswerClaim(
@@ -1524,29 +1623,6 @@ def _step_advisor_outcome(
                 status="verified",
                 intent="what_if",
                 reason="step_advisor_no_change",
-                cited_evidence_ids=result.cited_evidence_ids,
-            )
-        if result.abstention_reason == "qualitative_guidance" and result.cited_evidence_ids:
-            claims = [
-                AnswerClaim(
-                    text=text,
-                    claim_type="objective_value",
-                    role="guidance",
-                    evidence_ids=result.cited_evidence_ids,
-                )
-                for text in [result.summary_text, *result.detail_sentences]
-            ]
-            full_text = " ".join(claim.text for claim in claims)
-            return ChatOutcome(
-                answer=GroundedAnswer(
-                    answer=full_text,
-                    claims=claims,
-                    uncertainty="none",
-                    follow_up_questions=result.follow_up_questions,
-                ),
-                status="verified",
-                intent="what_if",
-                reason="deterministic_qualitative_guidance",
                 cited_evidence_ids=result.cited_evidence_ids,
             )
         return ChatOutcome(
@@ -2822,7 +2898,9 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         "what_if",
         re.compile(
             r"\bwhat\s+if\b|\bwhat\s+(?:would|will)\s+happen\b|\bwhat\s+happens\b|\bsuppose\b"
-            r"|\bif\s+i\s+(?:relax|improve|worsen|change|increase|decrease|allow|lower|raise)\b",
+            r"|\bif\s+i\s+(?:relax|improve|worsen|change|increase|decrease|allow|lower|raise)\b"
+            r"|\b(?:improv|worsen|relax|push|boost)\w*(?:\s+\S+){0,4}\s+(?:more|further|higher|lower|better|again)\b"
+            r"|\bmore\s+improvement\b",
             re.IGNORECASE,
         ),
     ),
@@ -2839,6 +2917,8 @@ _INTENT_PATTERNS: list[tuple[Intent, re.Pattern[str]]] = [
         "calculation",
         re.compile(
             r"\btrade[\s-]?offs?\b|\bcalculat\w*|\bhow\s+(?:much|many)\b|\bmultipliers?\b"
+            r"|\bimpact\s+analysis\b|\bminor\s+trade[\s-]?offs?\b|\blittle\s+impact\b"
+            r"|\binfluenc\w*\s+(?:this|the)\s+solution\b"
             # Implicit trade-off questions: "how does improving f_1 affect f_2?", "what does it cost in f_2?"
             r"|\b(?:improv|worsen|chang|increas|decreas|rais|lower|reduc)\w*\b.*\b(?:affect|impact|cost)\w*\b"
             r"|\bgive\s+up\b|\bsacrific\w*|\bat\s+the\s+(?:cost|expense)\s+of\b"
@@ -2892,11 +2972,12 @@ def _effective_intent(message: str, history: Sequence[HistoryTurn], context: Evi
     if (
         history
         and base in {"explanation", "unsupported"}
-        and not _EXPLICIT_TOPIC.search(message)
         and (
             bool(_FOLLOWUP_PREFIX.search(message) or _FOLLOWUP_DRILLDOWN.search(message))
+            or bool(re.search(r"\b(?:it|its|that|this\s+one)\b", message, re.IGNORECASE))
             or (
                 base == "unsupported"
+                and not _EXPLICIT_TOPIC.search(message)
                 and len(message.split()) <= 8  # noqa: PLR2004
                 and (
                     bool(_mentioned_objectives(message, context))

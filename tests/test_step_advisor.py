@@ -6,7 +6,7 @@ import pytest
 
 from desdeo.api.evaluation import BenchmarkFile
 from desdeo.api.evidence import EvidenceContext, EvidenceFact
-from desdeo.api.grounded_chat import GroundedChatService
+from desdeo.api.grounded_chat import GroundedChatService, HistoryTurn
 from desdeo.api.step_advisor import advise_step
 
 _RIVER_CONTEXT = BenchmarkFile.model_validate_json(
@@ -442,3 +442,102 @@ def test_ui_save_howto_remains_intact() -> None:
         focus_solution_index=0,
     )
     assert "bookmark icon" in outcome.answer.answer
+
+
+def test_inactive_qualitative_guidance_attaches_non_kkt_draft_move() -> None:
+    """Inactive objective qualitative guidance carries a DraftMove for one-click panel apply."""
+    inactive_river = EvidenceContext(
+        state_id=11,
+        problem_id=4,
+        facts=[
+            f
+            for f in _RIVER_CONTEXT.facts
+            if f.evidence_id
+            not in {
+                "state-1-solution-0-active-f_1",
+                "state-1-solution-0-tradeoff-row-f_1-column-f_2",
+                "state-1-solution-0-tradeoff-row-f_1-column-f_3",
+                "state-1-solution-0-tradeoff-row-f_2-column-f_1",
+                "state-1-solution-0-tradeoff-row-f_3-column-f_1",
+            }
+        ],
+    )
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "how do i keep CityTax low but WQCity high",
+        context=inactive_river,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.presentation is not None and outcome.presentation.draft_move is not None
+    move = outcome.presentation.draft_move
+    assert move.is_local_estimate is False
+    assert move.projections == []
+    assert any(c.symbol == "f_1" and c.nimbus_class == "Improve until" for c in move.classification)
+    assert any(c.symbol == "f_4" and c.nimbus_class == "Keep constant at" for c in move.classification)
+
+
+def test_improve_more_resolves_objective_from_history_and_warns_near_ideal() -> None:
+    """Multi-turn 'improve it more' resolves prior target, escalates step, and warns beyond ideal."""
+    ctx = _mixed_context(
+        dirs=(True, False, False),
+        currents=(9.6, 50.0, 20.0),
+        ideals=(10.0, 10.0, 5.0),
+        nadirs=(0.0, 100.0, 45.0),
+        active=("f_1", "f_2"),
+        t12=-2.0,
+    )
+    # Turn 1 sets Quality to 9.85; Turn 2 "improve it more" escalates past 10.0 -> clamped + explicit Warning.
+    history = [
+        HistoryTurn(role="user", content="How can I improve Quality?"),
+        HistoryTurn(role="assistant", content="In solution 1, moving Quality from 9.60 to 9.85 (+0.25)."),
+    ]
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "improve it more",
+        context=ctx,
+        profile=None,
+        history=history,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.presentation is not None and outcome.presentation.draft_move is not None
+    move = outcome.presentation.draft_move
+    assert move.target_symbol == "f_1"
+    assert any("higher than its ideal value" in w for w in move.warnings)
+    assert "Warning:" in outcome.answer.answer
+
+
+def test_improve_more_at_ideal_warns_and_abstains_cleanly() -> None:
+    """When the objective is already at its ideal (min or max), 'improve more' warns clearly."""
+    ctx_min = _mixed_context(
+        dirs=(False, True, True),
+        currents=(10.0, 5.0, 20.0),
+        ideals=(10.0, 10.0, 45.0),
+        nadirs=(100.0, 0.0, 5.0),
+        active=("f_1", "f_2"),
+        t12=-2.0,
+    )
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "Can I improve Quality more?",
+        context=ctx_min,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "abstained"
+    assert outcome.reason == "target_exceeds_ideal"
+    assert "already at its ideal value" in outcome.answer.answer
+
+
+def test_minimization_target_below_ideal_warns_explicitly() -> None:
+    """Explicit Warning mentions 'lower than its ideal value' when a min objective goes below ideal."""
+    ctx = _mixed_context(
+        dirs=(False, True, True),
+        currents=(50.0, 5.0, 20.0),
+        ideals=(10.0, 10.0, 45.0),
+        nadirs=(100.0, 0.0, 5.0),
+        active=("f_1", "f_2"),
+        t12=-2.0,
+    )
+    res = advise_step("Get Quality to 5.0", ctx, 0)
+    assert res is not None and res.move is None
+    assert res.abstention_reason == "target_exceeds_ideal"
+    assert "Warning:" in res.summary_text and "lower than" in res.summary_text

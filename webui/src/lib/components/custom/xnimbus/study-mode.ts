@@ -6,6 +6,7 @@ export interface StudyModeConfig {
 	participantId: string | null;
 	goalCard: GoalCard | null;
 	showChat: boolean;
+	showStaticExplanations: boolean;
 	lockLocalModel: boolean;
 }
 
@@ -13,7 +14,8 @@ const PARTICIPANT_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 /**
  * Parse `?study_condition=A|B&participant_id=...&goal_card=1|2` for Study E5 sessions.
- * Condition A hides the chat panel completely; Condition B keeps chat open on local models only.
+ * Condition A shows static explanations only (hides chat); Condition B and default replace static
+ * explanations with full-height Chat-XNIMBUS (Condition B locked to local models).
  */
 export function parseStudyMode(search: string): StudyModeConfig {
 	const params = new URLSearchParams(search);
@@ -31,6 +33,7 @@ export function parseStudyMode(search: string): StudyModeConfig {
 		participantId,
 		goalCard,
 		showChat: condition !== 'A',
+		showStaticExplanations: condition === 'A',
 		lockLocalModel: condition === 'B'
 	};
 }

@@ -216,9 +216,11 @@ def build_presentation(  # noqa: PLR0913 - keyword-only presentation builder
     cited_evidence_ids: Sequence[str],
     context: EvidenceContext,
     draft_move: DraftMove | None = None,
+    data_table: DataTableBlock | None = None,
     objective_resolutions: Sequence[ObjectiveResolution] = (),
     focus_solution_index: int | None = None,
     needs_clarification: bool = False,
+    is_local_estimate: bool | None = None,
 ) -> ChatPresentation | None:
     """Assemble the Pillar 3 structured presentation payload from cited evidence."""
     resolutions = list(objective_resolutions)
@@ -230,25 +232,26 @@ def build_presentation(  # noqa: PLR0913 - keyword-only presentation builder
             data_table=None,  # 4-chunk ceiling: Draft Move card replaces any separate table.
             calculation_steps=list(draft_move.calculation_steps),
             objective_resolutions=resolutions,
-            is_local_estimate=True,
+            is_local_estimate=draft_move.is_local_estimate,
         )
 
     cited_set = set(cited_evidence_ids)
     cited_facts = [fact for fact in context.facts if fact.evidence_id in cited_set]
-    table = (
+    table = data_table or (
         _variable_table(cited_facts, focus_solution_index)
         or _comparison_table(cited_facts, context.facts, focus_solution_index)
         or _objective_table(cited_facts, context.facts, focus_solution_index)
     )
     calc_steps = _tradeoff_calc_steps(cited_facts, context.facts)
     has_tradeoff = any(f.kind == "tradeoff" for f in cited_facts)
+    local_flag = has_tradeoff if is_local_estimate is None else is_local_estimate
 
-    if table is None and not calc_steps and not resolutions and not has_tradeoff:
+    if table is None and not calc_steps and not resolutions and not local_flag:
         return None
     return ChatPresentation(
         draft_move=None,
         data_table=table,
         calculation_steps=calc_steps,
         objective_resolutions=resolutions,
-        is_local_estimate=has_tradeoff,
+        is_local_estimate=local_flag,
     )
