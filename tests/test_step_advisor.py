@@ -541,3 +541,162 @@ def test_minimization_target_below_ideal_warns_explicitly() -> None:
     assert res is not None and res.move is None
     assert res.abstention_reason == "target_exceeds_ideal"
     assert "Warning:" in res.summary_text and "lower than" in res.summary_text
+
+
+def _meeting_river_context(*, active: tuple[str, ...] = ("f_2", "f_3", "f_4")) -> EvidenceContext:
+    """Fixture matching Dec 17 1pm-2pm meeting River Pollution state 21/22."""
+    objs = [
+        {"symbol": "f_1", "name": "WQCity", "maximize": True, "ideal": 6.34, "nadir": 4.75},
+        {"symbol": "f_2", "name": "WQBorder", "maximize": True, "ideal": 3.44, "nadir": 2.85},
+        {"symbol": "f_3", "name": "RFish", "maximize": True, "ideal": 7.5, "nadir": 0.32},
+        {"symbol": "f_4", "name": "CityTax", "maximize": True, "ideal": 0.0, "nadir": -9.7},
+    ]
+    currents = {"f_1": 6.1494, "f_2": 3.0116, "f_3": 5.38, "f_4": -0.773}
+    facts = [
+        EvidenceFact(
+            evidence_id="state-22-problem-context",
+            kind="problem_context",
+            value={"name": "The river pollution problem", "objectives": objs},
+            source={"state_id": 22},
+        ),
+        EvidenceFact(
+            evidence_id="state-22-solution-0-solver-status",
+            kind="solver_status",
+            value={"success": True, "message": "optimal"},
+            source={"state_id": 22, "solution_index": 0},
+        ),
+        EvidenceFact(
+            evidence_id="state-22-solution-0-explanation-availability",
+            kind="explanation_availability",
+            value={"available": True, "reason": "reliable_local_tradeoffs_available"},
+            source={"state_id": 22, "solution_index": 0},
+        ),
+    ]
+    for obj in objs:
+        sym = obj["symbol"]
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-22-solution-0-objective-{sym}",
+                kind="objective_value",
+                value={"symbol": sym, "name": obj["name"], "value": currents[sym]},
+                source={"state_id": 22, "solution_index": 0},
+            )
+        )
+    for sym in active:
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-22-solution-0-active-{sym}",
+                kind="active_objective",
+                value={"symbol": sym, "name": next(o["name"] for o in objs if o["symbol"] == sym)},
+                source={"state_id": 22, "solution_index": 0},
+            )
+        )
+    rates = {
+        ("f_2", "f_3"): -131.898,
+        ("f_3", "f_2"): -0.00758,
+        ("f_2", "f_4"): -7.36,
+        ("f_4", "f_2"): -0.1359,
+        ("f_3", "f_4"): -0.0558,
+        ("f_4", "f_3"): -17.92,
+    }
+    for (r, c), val in rates.items():
+        if r in active and c in active:
+            facts.append(
+                EvidenceFact(
+                    evidence_id=f"state-22-solution-0-tradeoff-row-{r}-column-{c}",
+                    kind="tradeoff",
+                    value={"row_symbol": r, "column_symbol": c, "value": val, "local": True},
+                    source={"state_id": 22, "solution_index": 0},
+                )
+            )
+    return EvidenceContext(state_id=22, facts=facts)
+
+
+def test_meeting_turn_25_tradeoff_should_i_impair_not_blocked() -> None:
+    """Turn [25]: 'how much should i impair city tax' returns verified DraftMove instead of decision_advice."""
+    ctx = _meeting_river_context()
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "i want improve water quality border, how much should i impair city tax?",
+        context=ctx,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.presentation is not None and outcome.presentation.draft_move is not None
+    move = outcome.presentation.draft_move
+    assert move.target_symbol == "f_2"
+    assert move.projections[0].symbol == "f_4"
+
+
+def test_meeting_turn_26_keeping_city_tax_higher_holds_city_tax_constant() -> None:
+    """Turn [26]: 'keeping city tax higher' keeps CityTax at Keep constant at and uses RFish instead."""
+    ctx = _meeting_river_context()
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "how can i improve water quality border but keeping city tax higher?",
+        context=ctx,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.presentation is not None and outcome.presentation.draft_move is not None
+    move = outcome.presentation.draft_move
+    assert move.target_symbol == "f_2"
+    assert move.projections[0].symbol == "f_3"
+    by_sym = {entry.symbol: entry for entry in move.classification}
+    assert by_sym["f_4"].nimbus_class == "Keep constant at"
+    assert by_sym["f_3"].nimbus_class == "Impair until"
+
+
+def test_meeting_turn_27_28_instead_of_target_and_rfish_nadir_warning() -> None:
+    """Turn [27]->[28]: resolves WQBorder from history, uses 3.2 (not 3.014), warns on RFish nadir."""
+    ctx = _meeting_river_context()
+    history = [
+        HistoryTurn(role="user", content="i want to improve water quality border i am willing to sacrifice in RFish"),
+        HistoryTurn(
+            role="assistant",
+            content="In solution 1, moving WQBorder from 3.012 to 3.014 (+0.00272) corresponds to RFish 5.02.",
+        ),
+    ]
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "instead of 3.014 i want to improve until 3.2, what should i enter for RFish",
+        context=ctx,
+        profile=None,
+        history=history,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert outcome.presentation is not None and outcome.presentation.draft_move is not None
+    move = outcome.presentation.draft_move
+    assert move.target_symbol == "f_2"
+    assert move.target_value == 3.2
+    assert move.projections[0].symbol == "f_3"
+    assert any("nadir" in w.lower() for w in move.warnings)
+    by_sym = {entry.symbol: entry for entry in move.classification}
+    assert by_sym["f_2"].nimbus_class == "Improve until" and by_sym["f_2"].level == 3.2
+    assert by_sym["f_3"].nimbus_class == "Change freely"
+
+
+def test_universal_what_if_phrasings_and_genuine_decision_advice_guard() -> None:
+    """Unquantified what-if queries (improve, relax, history pronoun) produce verified DraftMoves cleanly."""
+    service = GroundedChatService(client=None, mode="template")
+    o1 = service.respond("What if I improve WQCity?", context=_RIVER_CONTEXT, profile=None, focus_solution_index=0)
+    assert o1.status == "verified" and o1.presentation and o1.presentation.draft_move
+    assert o1.presentation.draft_move.target_symbol == "f_1"
+    assert o1.presentation.draft_move.delta > 0
+
+    o2 = service.respond("What if I relax RFish?", context=_RIVER_CONTEXT, profile=None, focus_solution_index=0)
+    assert o2.status == "verified" and o2.presentation and o2.presentation.draft_move
+    assert o2.presentation.draft_move.target_symbol == "f_3"
+    assert o2.presentation.draft_move.delta < 0
+
+    hist = [HistoryTurn(role="user", content="Tell me about WQCity")]
+    o3 = service.respond(
+        "What if I improve it?", context=_RIVER_CONTEXT, profile=None, history=hist, focus_solution_index=0
+    )
+    assert o3.status == "verified" and o3.presentation and o3.presentation.draft_move
+    assert o3.presentation.draft_move.target_symbol == "f_1"
+
+    # Genuine choice/preference decision advice must remain blocked.
+    for q in ("Should I improve the second objective?", "Which solution should I choose?"):
+        refusal = service.respond(q, context=_RIVER_CONTEXT, profile=None, focus_solution_index=0)
+        assert refusal.status == "abstained" and refusal.reason == "decision_advice"

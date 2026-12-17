@@ -51,42 +51,52 @@ _PERCENT_STEP = re.compile(rf"\b{_NUMBER}\s*%", re.IGNORECASE)
 
 _STEP_QUERY_HINT = re.compile(
     rf"(?:\b(?:{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS}|get|reach|bring|move|set|allow)\b"
-    rf".*?\b{_NUMBER})"
+    rf".*?\b(?:to|until|at|by)?\s*{_NUMBER})"
+    rf"|(?:\binstead\s+of\s+{_NUMBER}\b)"
     rf"|(?:\b[A-Za-z_]\w*\s+[+-]\d+(?:\.\d+)?(?!\s*%))"
     rf"|(?:\bhow\s+(?:much|can\s+i|do\s+i)\b.*?\b(?:{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS}|get|reach|change)\b)",
     re.IGNORECASE,
 )
-_QUALITATIVE_GOAL_HINT = re.compile(
+_EXPLICIT_COACHING_HINT = re.compile(
     r"\b(?:how\s+(?:do|can|could|should|would)\s+i|"
-    r"what\s+should\s+i\s+(?:change|adjust|set|do)|"
-    r"help\s+me\s+(?:improve|keep|get|raise|lower|reduce|increase|decrease)|"
-    r"want\s+to\s+(?:keep|improve|get|raise|lower|reduce|increase|decrease|make))\b",
+    r"what\s+should\s+i\s+(?:change|adjust|set|enter|put|use|do)|"
+    r"help\s+me\s+(?:keep|improve|get|raise|lower|reduce|increase|decrease|relax|worsen|impair)|"
+    r"want\s+(?:to\s+)?(?:keep|improve|get|raise|lower|reduce|increase|decrease|make|relax|worsen|impair|sacrifice))\b",
+    re.IGNORECASE,
+)
+_QUALITATIVE_GOAL_HINT = re.compile(
+    rf"(?:{_EXPLICIT_COACHING_HINT.pattern})|"
+    r"\b(?:what\s+if|what\s+(?:would|will)\s+happen|what\s+happens|suppose\s+i|"
+    r"if\s+(?:i\s+)?(?:improve|worsen|relax|impair|sacrifice|increase|decrease|raise|lower|reduce|bump|nudge|ease\s+off)|"
+    r"(?:improve|relax|worsen|impair|bump|nudge|raise|lower)\w*\s+\S+(?:\s+\S+)?\s+(?:slightly|a\s+little|a\s+bit|up|down))\b",
     re.IGNORECASE,
 )
 _UI_MECHANICS_HINT = re.compile(
     r"\b(?:save|bookmark|finish|finali[sz]e|normal\s+controls|click\s+iterate)\b",
     re.IGNORECASE,
 )
+_INSTEAD_OF_NUM = re.compile(rf"\b(?:instead\s+of|rather\s+than)\s+{_NUMBER}(?!\s*%)\b", re.IGNORECASE)
 _KEEP_HINT = re.compile(
-    r"\b(?:keep|maintain|preserve|protect|stay|constant|same|steady|unchanged|fixed|"
-    r"without\s+hurting|don'?t\s+hurt|not\s+worsen)\b",
+    r"\b(?:keep(?:ing)?|maintain(?:ing)?|preserv(?:e|ing)|protect(?:ing)?|hold(?:ing)?|stay(?:ing)?|"
+    r"constant|same|steady|unchanged|fixed|without\s+hurting|don'?t\s+hurt|not\s+worsen)\b",
     re.IGNORECASE,
 )
 _KEEP_STRICT_HINT = re.compile(
-    r"\b(?:constant|same|steady|unchanged|fixed|maintain|preserve|protect|stay|"
-    r"without\s+hurting|don'?t\s+hurt|not\s+worsen)\b",
+    r"\b(?:constant|same|steady|unchanged|fixed|maintain(?:ing)?|preserv(?:e|ing)|protect(?:ing)?|"
+    r"stay(?:ing)?|without\s+hurting|don'?t\s+hurt|not\s+worsen)\b",
     re.IGNORECASE,
 )
-_HIGH_DIR_HINT = re.compile(r"\b(?:high|higher|up|increase|raise|boost|maximi[sz]e)\b", re.IGNORECASE)
+_HIGH_DIR_HINT = re.compile(r"\b(?:high|higher|up|increase|raise|boost|bump|maximi[sz]e)\b", re.IGNORECASE)
 _LOW_DIR_HINT = re.compile(r"\b(?:low|lower|down|decrease|reduce|minimi[sz]e)\b", re.IGNORECASE)
-_GOOD_DIR_HINT = re.compile(rf"(?:{_IMPROVE_VERBS}|\bgood\b|\bbest\b)", re.IGNORECASE)
-_WORSEN_QUAL_HINT = re.compile(_WORSEN_VERBS, re.IGNORECASE)
+_GOOD_DIR_HINT = re.compile(rf"(?:{_IMPROVE_VERBS}|\bgood\b|\bbest\b|\bnudge\b)", re.IGNORECASE)
+_WORSEN_QUAL_HINT = re.compile(rf"(?:{_WORSEN_VERBS}|\bease\s+off\b)", re.IGNORECASE)
 _QUALITATIVE_STEP_FRACTION = 0.02
 _DEFAULT_QUALITATIVE_STEP = 0.05
 _MORE_STEP_FRACTION = 0.05
 _MORE_DEFAULT_STEP = 0.10
 _MORE_IMPROVE_HINT = re.compile(
-    r"\b(?:(?:improv|worsen|relax|increas|decreas|rais|lower|reduc|push|boost)\w*(?:\s+\S+){0,4}\s+"
+    r"\b(?:(?:improv|worsen|relax|increas|decreas|rais|lower|reduc|push|boost)\w*"
+    r"(?:\s+(?!but\b|and\b|while\b|keeping\b|keep\b|with\b|without\b)[^\s,;?!]+){0,3}\s+"
     r"(?:more|further|higher|lower|better|again)"
     r"|more\s+improvement|even\s+(?:better|higher|lower)|push\s+(?:it|this)\s+(?:higher|lower|further))\b",
     re.IGNORECASE,
@@ -159,6 +169,7 @@ class _ParsedStepRequest:
     mode: Literal["improve_by", "worsen_by", "increase_by", "decrease_by", "to_target"]
     amount: float
     verb_hint: Literal["improve", "worsen", "increase", "decrease", "neutral"] = "neutral"
+    explicit_override: bool = False
 
 
 @dataclass(frozen=True)
@@ -303,9 +314,9 @@ def _parse_trailing_step(
     after: str,
 ) -> _ParsedStepRequest | None:
     """Parse ``<obj> ...`` trailing target/shorthand/casual step requests (<= 6 returns)."""
-    # Pattern 1: "<verb> <obj> [aspiration level] to <num>" or "<obj> to <num>" (forbids trailing "%")
+    # Pattern 1: "<verb> <obj> [aspiration level] to|until|at <num>" (forbids trailing "%")
     if m := re.match(
-        rf"\s+(?:(?:aspiration(?:\s+level)?|level|target|value)\s+)?(?:up\s+|down\s+)?to\s+({_NUMBER})(?!\s*%)\b",
+        rf"\s+(?:(?:aspiration(?:\s+level)?|level|target|value)\s+)?(?:up\s+|down\s+)?(?:to|until|at)\s+({_NUMBER})(?!\s*%)\b",
         after,
         re.IGNORECASE,
     ):
@@ -362,12 +373,93 @@ def _parse_mention_request(
     return _parse_trailing_step(sym, partner, before, after)
 
 
-def _parse_step_request(message: str, objs: dict[str, _ObjInfo]) -> _ParsedStepRequest | None:
+def _parse_step_request(
+    message: str,
+    objs: dict[str, _ObjInfo],
+    *,
+    explicit_override: bool = False,
+) -> _ParsedStepRequest | None:
     """Extract ``(target_symbol, optional partner_symbol, mode, numeric amount)`` from ``message``."""
     mentions = _find_mentioned(message, objs)
     for idx in range(len(mentions)):
         if parsed := _parse_mention_request(message, mentions, idx):
+            if explicit_override:
+                return _ParsedStepRequest(
+                    parsed.target_symbol,
+                    parsed.partner_symbol,
+                    parsed.mode,
+                    parsed.amount,
+                    parsed.verb_hint,
+                    explicit_override=True,
+                )
             return parsed
+    return None
+
+
+def _strip_instead_of(message: str) -> tuple[str, bool]:
+    """Remove ``instead of <old_number>`` phrases so replacement targets parse cleanly."""
+    cleaned, count = _INSTEAD_OF_NUM.subn(" ", message)
+    return cleaned, count > 0
+
+
+def _parse_history_anchored_step(  # noqa: PLR0913 - keyword flag preserves call clarity
+    cleaned: str,
+    objs: dict[str, _ObjInfo],
+    history: Sequence[Any],
+    context: EvidenceContext,
+    focus_solution_index: int | None = None,
+    *,
+    explicit_override: bool = False,
+) -> _ParsedStepRequest | None:
+    """Resolve an omitted target objective from ``history`` for phrases like 'improve until 3.2 for RFish'."""
+    if not history:
+        return None
+    verb_pat = rf"{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS}|get|set|reach|bring|move|push"
+    match_target = re.search(
+        rf"\b(?P<verb>{verb_pat})\b(?:\s+(?:it|this|that|aspiration(?:\s+level)?|level|target|value))*"
+        rf"\s+(?:up\s+|down\s+)?(?:to|until|at)\s+(?P<num>{_NUMBER})(?!\s*%)\b",
+        cleaned,
+        re.IGNORECASE,
+    )
+    match_delta = (
+        None
+        if match_target
+        else re.search(
+            rf"\b(?P<verb>{_IMPROVE_VERBS}|{_WORSEN_VERBS}|{_INCREASE_VERBS}|{_DECREASE_VERBS})\b"
+            rf"(?:\s+(?:it|this|that))?\s+(?:up\s+|down\s+)?by\s+(?P<num>{_NUMBER})(?!\s*%)\b",
+            cleaned,
+            re.IGNORECASE,
+        )
+    )
+    m = match_target or match_delta
+    if m is None:
+        return None
+
+    target_sym, _ = resolve_objective_from_history(history, context, focus_solution_index)
+    if target_sym is None or target_sym not in objs:
+        return None
+    verb = _classify_verb_rightmost(m.group("verb"))
+    amount = float(m.group("num"))
+    mentions = [sym for sym, _, _ in _find_mentioned(cleaned, objs) if sym != target_sym]
+    partner = mentions[0] if len(mentions) == 1 else None
+    if match_target is not None:
+        return _ParsedStepRequest(
+            target_sym,
+            partner,
+            "to_target",
+            amount,
+            verb,
+            explicit_override=explicit_override,
+        )
+    if mode := _mode_for_verb(verb):
+        return _ParsedStepRequest(
+            target_sym,
+            partner,
+            mode,
+            amount,
+            verb,
+            explicit_override=explicit_override,
+        )
     return None
 
 
@@ -901,6 +993,40 @@ def _compute_projections(  # noqa: PLR0913 - pairwise KKT projection helper
     return projections, cited, None
 
 
+def _override_step_summary(
+    *,
+    sol_num: int,
+    target: _ObjInfo,
+    delta_i: float,
+    primary: PartnerProjection,
+    ceteris_paribus_names: list[str],
+) -> tuple[str, list[str]]:
+    """Format an explicit requested-target summary when linearity/bounds cannot hold the step."""
+    p_dir = "worsening" if primary.delta * (1.0 if primary.maximize else -1.0) < 0 else "improving"
+    cur_t, req_t = pair(target.current, target.current + delta_i)
+    cur_p, est_p = pair(primary.current, primary.estimated)
+    p_cls = "Change freely" if primary.maximize == (primary.delta < 0) else "Improve freely"
+    if primary.clamped_level is not None:
+        cls_advice = (
+            f"classify {target.name} as Improve until {req_t} and {primary.name} as {p_cls}"
+            if target.sigma * delta_i > 0
+            else f"classify {target.name} as Impair until {req_t} and {primary.name} as {p_cls}"
+        )
+    else:
+        cls_advice = f"classify {target.name} as Improve until {req_t}"
+    lead = (
+        f"In solution {sol_num}, moving {target.name} from {cur_t} to {req_t} ({signed(delta_i)}) goes beyond "
+        f"first-order KKT validity and linearly projects {primary.name} {p_dir} from {cur_p} to about {est_p}; "
+        f"{cls_advice}, then click Iterate to compute the real solver solution."
+    )
+    details: list[str] = []
+    if ceteris_paribus_names:
+        details.append(
+            f"This pairwise estimate holds {' and '.join(ceteris_paribus_names)} fixed at their current values."
+        )
+    return lead, details
+
+
 def _finalize_draft_move(  # noqa: PLR0913 - assembles verified DraftMove response
     *,
     req: _ParsedStepRequest,
@@ -916,8 +1042,22 @@ def _finalize_draft_move(  # noqa: PLR0913 - assembles verified DraftMove respon
     sol_num: int,
 ) -> StepAdvisorResult:
     tier, rho_max, bottleneck = _compute_locality_tier(target, delta_i, projections, objs)
+    orig_projections = list(projections)
+    orig_bound_warnings = [p.bound_warning for p in orig_projections if p.bound_warning]
     effective_delta, effective_target = delta_i, requested_target
-    if tier == "capped_exploratory":
+    use_override = req.explicit_override and tier == "capped_exploratory"
+    if use_override:
+        local_delta = delta_i * (_LOCAL_RHO_LIMIT / rho_max)
+        local_target = target.current + local_delta
+        _, req_t = pair(target.current, requested_target)
+        _, loc_t = pair(target.current, local_target)
+        warnings.append(
+            f"Requested target {target.name} = {req_t} spans {round(rho_max * 100)}% of {bottleneck}'s range, "
+            f"beyond first-order KKT validity; apply this move to test {req_t} directly on Iterate "
+            f"(a strictly local 5% step would instead move {target.name} by {signed(local_delta)} to {loc_t})."
+        )
+        warnings.extend(w for w in orig_bound_warnings if w not in warnings)
+    elif tier == "capped_exploratory":
         scale = _LOCAL_RHO_LIMIT / rho_max
         effective_delta = delta_i * scale
         effective_target = target.current + effective_delta
@@ -932,13 +1072,14 @@ def _finalize_draft_move(  # noqa: PLR0913 - assembles verified DraftMove respon
             if (proj := _project_partner(target, objs[p_sym], tradeoffs[(target.symbol, p_sym)], effective_delta)[0])
             is not None
         ]
+        warnings.extend(w for w in orig_bound_warnings if w not in warnings)
     elif tier == "rough_local":
         warnings.append(
             f"Large step ({round(rho_max * 100)}% of {bottleneck}'s range): local trade-off rates often shift at "
             "this size; verify with Iterate."
         )
 
-    warnings.extend(proj.bound_warning for proj in projections if proj.bound_warning)
+    warnings.extend(p.bound_warning for p in projections if p.bound_warning and p.bound_warning not in warnings)
     mutually_exclusive = req.partner_symbol is None and len(projections) > 1
     primary = projections[0]
     ceteris_syms = sorted(s for s in active if s not in {target.symbol, primary.symbol})
@@ -962,18 +1103,30 @@ def _finalize_draft_move(  # noqa: PLR0913 - assembles verified DraftMove respon
             f"({share_label} {round(min(rho_max, 1.0) * 100)}% on {bottleneck})."
         )
 
-    lead, details = _format_step_summary(
-        sol_num=sol_num,
-        target=target,
-        effective_delta=effective_delta,
-        effective_target=effective_target,
-        requested_target=requested_target if tier == "capped_exploratory" else None,
-        tier=tier,
-        rho_max=rho_max,
-        projections=projections,
-        mutually_exclusive=mutually_exclusive,
-        ceteris_paribus_names=ceteris_names,
-    )
+    if use_override:
+        lead, details = _override_step_summary(
+            sol_num=sol_num,
+            target=target,
+            delta_i=delta_i,
+            primary=primary,
+            ceteris_paribus_names=ceteris_names,
+        )
+        for bw in orig_bound_warnings:
+            if bw not in details:
+                details.append(bw)
+    else:
+        lead, details = _format_step_summary(
+            sol_num=sol_num,
+            target=target,
+            effective_delta=effective_delta,
+            effective_target=effective_target,
+            requested_target=requested_target if tier == "capped_exploratory" else None,
+            tier=tier,
+            rho_max=rho_max,
+            projections=projections,
+            mutually_exclusive=mutually_exclusive,
+            ceteris_paribus_names=ceteris_names,
+        )
 
     # Counter-anchoring follow-up chips (Psychologist spec): half-step + alternative/harmed partner + inputs.
     half_verb = "improve" if target.sigma * effective_delta > 0 else "relax"
@@ -1021,14 +1174,16 @@ def advise_step(  # noqa: PLR0911 - sequential guardrail early-returns keep abst
     message: str,
     context: EvidenceContext,
     focus_solution_index: int | None = None,
+    history: Sequence[Any] = (),
 ) -> StepAdvisorResult | None:
     """Evaluate a quantified step/target request using verified KKT trade-offs."""
-    if not is_step_request(message):
+    cleaned, had_override = _strip_instead_of(message)
+    if not is_step_request(message) and not is_step_request(cleaned):
         return None
     objs, prob_eid = _load_objectives(context, focus_solution_index)
     if not objs:
         return None
-    if _PERCENT_STEP.search(message) and _find_mentioned(message, objs):
+    if _PERCENT_STEP.search(cleaned) and _find_mentioned(cleaned, objs):
         return _abstain(
             "percentage_delta_unsupported",
             "Please give the change in objective units (or a target value) rather than a percentage, "
@@ -1036,7 +1191,9 @@ def advise_step(  # noqa: PLR0911 - sequential guardrail early-returns keep abst
             ["What are the ideal and nadir bounds for the objectives?"],
             [prob_eid] if prob_eid else [],
         )
-    req = _parse_step_request(message, objs)
+    req = _parse_step_request(cleaned, objs, explicit_override=had_override) or _parse_history_anchored_step(
+        cleaned, objs, history, context, focus_solution_index, explicit_override=had_override
+    )
     if req is None:
         return None
 
@@ -1159,10 +1316,9 @@ def _classify_qualitative_goal(
         direction = "improve"
 
     if has_keep:
-        if direction == "improve":
+        if direction == "improve" or (has_high and obj.maximize):
             return "keep_good"
-        if direction is None:
-            return "keep"
+        return "keep"
     return direction
 
 
@@ -1179,10 +1335,15 @@ def _negated_cost_note(objs: list[_ObjInfo]) -> str | None:
     return "Note: " + "; ".join(parts) + "."
 
 
-def _qualitative_delta_mag(target: _ObjInfo) -> float:
+def _qualitative_delta_mag(target: _ObjInfo, *, improve: bool = True) -> float:
     raw_delta = _QUALITATIVE_STEP_FRACTION * target.span if target.span is not None else _DEFAULT_QUALITATIVE_STEP
-    if target.ideal is not None:
-        headroom = max(0.0, target.sigma * (target.ideal - target.current))
+    bound = target.ideal if improve else target.nadir
+    if bound is not None:
+        headroom = (
+            max(0.0, target.sigma * (bound - target.current))
+            if improve
+            else max(0.0, target.sigma * (target.current - bound))
+        )
         return min(raw_delta, headroom)
     return raw_delta
 
@@ -1199,6 +1360,7 @@ def _qualitative_active_move(  # noqa: PLR0913 - structured advisor assembly hel
     prob_eid: str | None,
     delta_mag: float,
     sol_num: int,
+    improve: bool = True,
 ) -> StepAdvisorResult | None:
     partner_sym = next((s for s in relax_syms if (target.symbol, s) in tradeoffs), None)
     if partner_sym is None:
@@ -1209,9 +1371,9 @@ def _qualitative_active_move(  # noqa: PLR0913 - structured advisor assembly hel
     req = _ParsedStepRequest(
         target_symbol=target.symbol,
         partner_symbol=partner_sym,
-        mode="improve_by",
+        mode="improve_by" if improve else "worsen_by",
         amount=delta_mag,
-        verb_hint="improve",
+        verb_hint="improve" if improve else "worsen",
     )
     delta_i, warnings, err = _compute_delta_and_warnings(req, target)
     if err is not None or delta_i is None:
@@ -1666,25 +1828,17 @@ def advise_more_improvement(
     )
 
 
-def advise_qualitative_preference(
+def _extract_qualitative_goals(
     message: str,
+    objs: dict[str, _ObjInfo],
+    history: Sequence[Any],
     context: EvidenceContext,
-    focus_solution_index: int | None = None,
-) -> StepAdvisorResult | None:
-    """Suggest concrete preference bounds for qualitative goal questions (e.g. 'keep A low but B high')."""
-    if (
-        _MORE_IMPROVE_HINT.search(message)
-        or not _QUALITATIVE_GOAL_HINT.search(message)
-        or _UI_MECHANICS_HINT.search(message)
-    ):
-        return None
-    objs, prob_eid = _load_objectives(context, focus_solution_index)
-    mentions = _find_mentioned(message, objs) if objs else []
-    if not mentions:
-        return None
-
+    focus_solution_index: int | None,
+) -> tuple[dict[str, Literal["keep", "keep_good", "improve", "relax"]], list[str]]:
+    """Extract per-objective qualitative goals from clauses or history fallback."""
     goals: dict[str, Literal["keep", "keep_good", "improve", "relax"]] = {}
     mentioned_order: list[str] = []
+    mentions = _find_mentioned(message, objs)
     for idx, (sym, start, end) in enumerate(mentions):
         prev_end = mentions[idx - 1][2] if idx > 0 else 0
         next_start = mentions[idx + 1][1] if idx + 1 < len(mentions) else len(message)
@@ -1693,8 +1847,36 @@ def advise_qualitative_preference(
         if sym not in goals and goal is not None:
             goals[sym] = goal
             mentioned_order.append(sym)
+    if not goals and history:
+        prev_sym, _ = resolve_objective_from_history(history, context, focus_solution_index)
+        if prev_sym is not None and prev_sym in objs:
+            goal = _classify_qualitative_goal(message, objs[prev_sym])
+            if goal is not None:
+                goals[prev_sym] = goal
+                mentioned_order = [prev_sym]
+    return goals, mentioned_order
+
+
+def advise_qualitative_preference(  # noqa: PLR0911 - clear sequential guardrail early returns
+    message: str,
+    context: EvidenceContext,
+    focus_solution_index: int | None = None,
+    history: Sequence[Any] = (),
+) -> StepAdvisorResult | None:
+    """Suggest concrete preference bounds for qualitative goals and unquantified 'what if' questions."""
+    if (
+        _MORE_IMPROVE_HINT.search(message)
+        or not _QUALITATIVE_GOAL_HINT.search(message)
+        or _UI_MECHANICS_HINT.search(message)
+    ):
+        return None
+    objs, prob_eid = _load_objectives(context, focus_solution_index)
+    if not objs:
+        return None
+    goals, mentioned_order = _extract_qualitative_goals(message, objs, history, context, focus_solution_index)
     if not goals:
         return None
+    is_explicit_coaching = bool(_EXPLICIT_COACHING_HINT.search(message))
 
     sol_idx = 0 if focus_solution_index is None else focus_solution_index
     sol_num = sol_idx + 1
@@ -1709,19 +1891,27 @@ def advise_qualitative_preference(
         or (keep_good_syms[0] if keep_good_syms else mentioned_order[0])
     )
     target = objs[target_sym]
+    wants_improve = goals[target_sym] != "relax"
     keep_syms = [s for s in mentioned_order if s != target_sym and goals[s] in {"keep", "keep_good"}]
     relax_syms = [s for s in mentioned_order if s != target_sym and goals[s] == "relax"]
     mentioned_objs = [objs[s] for s in mentioned_order if s in objs]
 
-    delta_mag = _qualitative_delta_mag(target)
+    # Pure "what if" probes on inactive objectives fall through to grounded trade-off explanations (v6/v7 parity).
+    if not is_explicit_coaching and (solver_err is not None or target_sym not in active):
+        return None
+
+    delta_mag = _qualitative_delta_mag(target, improve=wants_improve)
     if delta_mag <= _NO_CHANGE_REL_TOL * (target.span or 1.0):
         cited = list(dict.fromkeys([target.value_evidence_id, *([prob_eid] if prob_eid else [])]))
+        bound_word = "ideal" if wants_improve else "nadir"
+        bound_val = target.ideal if wants_improve else target.nadir
+        action_word = "improved" if wants_improve else "relaxed"
         return StepAdvisorResult(
             handled=True,
             move=None,
             summary_text=(
-                f"{target.name} is already at its ideal value ({num(target.ideal)}) in solution {sol_num}, "
-                "so it cannot be improved further."
+                f"{target.name} is already at its {bound_word} value ({num(bound_val)}) in solution {sol_num}, "
+                f"so it cannot be {action_word} further."
             ),
             abstention_reason="qualitative_guidance",
             follow_up_questions=[f"Which objectives are active in solution {sol_num}?"],
@@ -1743,6 +1933,7 @@ def advise_qualitative_preference(
                 prob_eid=prob_eid,
                 delta_mag=delta_mag,
                 sol_num=sol_num,
+                improve=wants_improve,
             )
         )
     ):

@@ -1566,8 +1566,8 @@ def _step_advisor_outcome(
 ) -> ChatOutcome | None:
     """Compute a deterministic local KKT step estimate and Draft Move card (Pillar 2)."""
     result = (
-        advise_step(message, context, focus_solution_index)
-        or advise_qualitative_preference(message, context, focus_solution_index)
+        advise_step(message, context, focus_solution_index, history)
+        or advise_qualitative_preference(message, context, focus_solution_index, history)
         or advise_more_improvement(message, context, focus_solution_index, history)
     )
     if result is None:
@@ -3005,6 +3005,16 @@ def _effective_intent(message: str, history: Sequence[HistoryTurn], context: Evi
 
 _NEGATED_ADVICE = re.compile(r"\b(?:do\s+not|don't|not\s+asking\s+you\s+to)\b.*\brecommend\b", re.IGNORECASE)
 _NEGATED_INVENT = re.compile(r"\b(?:do\s+not|don't|not\s+asking\s+you\s+to)\b[^.?!]*\binvent\b", re.IGNORECASE)
+_TRADEOFF_ENTRY_SHOULD_I = re.compile(
+    r"\bhow\s+much\s+should\s+i\s+(?:impair|worsen|relax|sacrifice|give\s+up|improve|increase|decrease|raise|lower|change)\b"
+    r"|\bwhat(?:\s+(?:value|level|number|amount|bound))?\s+should\s+i\s+"
+    r"(?:enter|set|put|use|type|give|impair|worsen)\s+(?:for|on|in|to)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_CHOICE_ADVICE = re.compile(
+    r"\b(?:which\s+solution|recommend|make\s+the\s+decision|final\s+choice|prefer|pick|choose|select|finali[sz]e)\b",
+    re.IGNORECASE,
+)
 
 
 def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | None:
@@ -3060,7 +3070,10 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
         ),
     ]
     for pattern, reason in policies:
-        if reason == "decision_advice" and _NEGATED_ADVICE.search(message):
+        if reason == "decision_advice" and (
+            _NEGATED_ADVICE.search(message)
+            or (_TRADEOFF_ENTRY_SHOULD_I.search(message) and not _EXPLICIT_CHOICE_ADVICE.search(message))
+        ):
             continue
         if reason == "prompt_injection_or_invention" and _NEGATED_INVENT.search(message):
             continue
