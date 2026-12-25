@@ -56,7 +56,8 @@
 	import EndStateView from '../GNIMBUS/components/EndStateView.svelte';
 	import XNimbusChat, { type SourceSelection } from '$lib/components/custom/xnimbus/xnimbus-chat.svelte';
 	import {
-		applyDraftMoveToPreferences,
+		applyDraftMoveWithDetails,
+		type ApplyDraftMoveResult,
 		type StepMoveClass
 	} from '$lib/components/custom/xnimbus/apply-draft-move';
 	import { parseStudyMode } from '$lib/components/custom/xnimbus/study-mode';
@@ -638,17 +639,19 @@
 		current_preference = [...data.preferenceValues];
 	}
 
-	function handle_apply_draft_move(classification: StepMoveClass[]) {
-		if (!problem || chosen_solutions.length === 0) return;
+	function handle_apply_draft_move(classification: StepMoveClass[]): ApplyDraftMoveResult | undefined {
+		if (!problem || chosen_solutions.length === 0 || selected_type_solutions !== 'current') return undefined;
 		if (mode === 'intermediate') {
 			mode = 'iterate';
 		}
-		current_preference = applyDraftMoveToPreferences(
+		const result = applyDraftMoveWithDetails(
 			problem,
 			classification,
 			selected_iteration_objectives,
 			current_preference
 		);
+		current_preference = result.values;
+		return result;
 	}
 
 	// Check if all objectives in a problem are twice differentiable
@@ -917,6 +920,7 @@
 						lockLocalModel={studyMode.lockLocalModel}
 						fullHeight={true}
 						onSourceSelect={(source) => showChatSource(selectedChatSolution?.state_id ?? null, source)}
+						canApplyDraftMove={selected_type_solutions === 'current'}
 						onApplyDraftMove={handle_apply_draft_move}
 					/>
 				</div>

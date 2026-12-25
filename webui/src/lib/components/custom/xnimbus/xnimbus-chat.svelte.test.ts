@@ -742,4 +742,86 @@ describe('XNimbusChat', () => {
 		const staleApplyBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Apply to preference panel' });
 		expect(staleApplyBtn.disabled).toBe(true);
 	});
+
+	it('disables Apply outside Current solutions and discloses precision nudges and bound limits', async () => {
+		const classification = [{ symbol: 'f_1', name: 'WQCity', nimbus_class: 'Improve until', level: 6.1804 }];
+		const onApplyDraftMove = vi.fn(() => ({
+			values: [6.182],
+			nudged: [{ symbol: 'f_1', name: 'WQCity', requested: 6.1804, applied: 6.182 }],
+			boundLimited: [{ symbol: 'f_2', name: 'WQBorder', bound: 'ideal' as const, applied: 3.44 }]
+		}));
+		api.chat.mockResolvedValueOnce(
+			ok({
+				answer: 'Tiny step suggestion.',
+				claims: [],
+				evidence: [],
+				uncertainty: 'none',
+				follow_up_questions: [],
+				status: 'verified',
+				intent: 'what_if',
+				verified: true,
+				conversation_id: 6,
+				state_id: 42,
+				solution_index: 0,
+				model_profile: null,
+				presentation: {
+					is_local_estimate: true,
+					draft_move: {
+						target_symbol: 'f_1',
+						target_name: 'WQCity',
+						target_maximize: true,
+						current_value: 6.18,
+						target_value: 6.1804,
+						delta: 0.0004,
+						locality_tier: 'local',
+						rho_max: 0.001,
+						projections: [],
+						mutually_exclusive_options: false,
+						ceteris_paribus_objectives: [],
+						classification,
+						warnings: [],
+						calculation_steps: [],
+						is_local_estimate: true
+					}
+				}
+			})
+		);
+
+		const { rerender } = render(XNimbusChat, {
+			problemId: 7,
+			stateId: 42,
+			solutionIndex: 0,
+			fullHeight: true,
+			canApplyDraftMove: false,
+			onApplyDraftMove
+		});
+
+		const modelSelect = await screen.findByLabelText('Language model');
+		await fireEvent.change(modelSelect, { target: { value: '' } });
+		await fireEvent.input(screen.getByLabelText('Question about the current solution'), {
+			target: { value: 'Nudge WQCity' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+		const disabledBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Apply to preference panel' });
+		expect(disabledBtn.disabled).toBe(true);
+		expect(screen.getByText(/Switch to the Current solutions tab/)).toBeTruthy();
+
+		await rerender({
+			problemId: 7,
+			stateId: 42,
+			solutionIndex: 0,
+			fullHeight: true,
+			canApplyDraftMove: true,
+			onApplyDraftMove
+		});
+		const enabledBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Apply to preference panel' });
+		expect(enabledBtn.disabled).toBe(false);
+		await fireEvent.click(enabledBtn);
+
+		expect(await screen.findByText(/Precision adjustment applied/)).toBeTruthy();
+		expect(screen.getByText(/WQCity \(6\.180.* -> 6\.182.*\)/)).toBeTruthy();
+		expect(screen.getByText(/Already within 0\.0015 of bound/)).toBeTruthy();
+		expect(screen.getByText(/WQBorder at ideal \(3\.44\)/)).toBeTruthy();
+	});
 });

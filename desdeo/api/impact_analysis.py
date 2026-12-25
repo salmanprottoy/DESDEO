@@ -395,11 +395,12 @@ def _build_ranking_rows(
                 f"Warning: improving {target_meta.name} by 1 unit implies ~{num(mag)} change in {partner.name}, "
                 f"which exceeds {partner.name}'s full ideal-nadir span of {num(partner.span)}; use a much smaller step."
             )
+        impair_sign = "-" if partner.maximize else "+"
         rows.append(
             {
                 "objective": partner.name,
                 "strength": f"#{idx} · {_strength_label(idx)}",
-                "rate": f"-{num(mag)}",
+                "rate": f"{impair_sign}{num(mag)}",
                 "note": "Exceeds range" if outside else "Within range",
             }
         )
@@ -472,9 +473,10 @@ def _tradeoff_ranking(
     top_name = name_of(top_sym)
     lower_active_syms = [s for s, _, _ in active_partners[1:]]
 
+    target_step = "+1" if target_meta.maximize else "-1"
     summary = (
         f"When improving {target_meta.name} in solution {data.sol_num}, {top_name} has the strongest local "
-        f"trade-off (~{num(top_mag)} units impaired per +1 unit of {target_meta.name})."
+        f"trade-off (~{num(top_mag)} units impaired per {target_step} unit of {target_meta.name})."
     )
     details: list[str] = []
     if len(active_partners) >= 2:  # noqa: PLR2004
@@ -505,7 +507,7 @@ def _tradeoff_ranking(
         columns=[
             DataTableColumn(key="objective", label="Partner objective"),
             DataTableColumn(key="strength", label="Strength"),
-            DataTableColumn(key="rate", label="Per +1 unit", align="right"),
+            DataTableColumn(key="rate", label=f"Per {target_step} unit", align="right"),
             DataTableColumn(key="note", label="Range check"),
         ],
         rows=rows,

@@ -197,3 +197,82 @@ def test_river_context_followup_lower_ranked_impair_question() -> None:
     assert outcome.status == "verified"
     assert outcome.reason == "deterministic_impact_analysis:tradeoff_ranking"
     assert "choosing CityTax (lower-ranked)" in outcome.answer.answer
+
+
+def test_tradeoff_ranking_respects_mixed_max_min_signs() -> None:
+    """Minimized target uses 'Per -1 unit' header and partner signs reflect each partner's sense."""
+    meta = [
+        {"symbol": "f_1", "name": "Cost", "maximize": False, "ideal": 10.0, "nadir": 100.0},
+        {"symbol": "f_2", "name": "Emissions", "maximize": False, "ideal": 0.0, "nadir": 50.0},
+        {"symbol": "f_3", "name": "Quality", "maximize": True, "ideal": 10.0, "nadir": 0.0},
+    ]
+    facts = [
+        EvidenceFact(
+            evidence_id="state-1-problem-context",
+            kind="problem_context",
+            value={"name": "Mixed", "objectives": meta},
+            source={"state_id": 1},
+        ),
+        EvidenceFact(
+            evidence_id="state-1-solution-0-explanation-availability",
+            kind="explanation_availability",
+            value={"available": True, "reason": "reliable_local_tradeoffs_available"},
+            source={"state_id": 1, "solution_index": 0},
+        ),
+    ]
+    for sym, cur, mult in (("f_1", 50.0, 0.5), ("f_2", 20.0, 0.4), ("f_3", 6.0, 0.3)):
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-1-solution-0-objective-{sym}",
+                kind="objective_value",
+                value={"symbol": sym, "name": next(m["name"] for m in meta if m["symbol"] == sym), "value": cur},
+                source={"state_id": 1, "solution_index": 0},
+            )
+        )
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-1-solution-0-multiplier-{sym}",
+                kind="lagrange_multiplier",
+                value={"symbol": sym, "value": mult, "raw_value": mult, "reliable_for_tradeoffs": True},
+                source={"state_id": 1, "solution_index": 0},
+            )
+        )
+        facts.append(
+            EvidenceFact(
+                evidence_id=f"state-1-solution-0-active-{sym}",
+                kind="active_objective",
+                value={"symbol": sym, "name": next(m["name"] for m in meta if m["symbol"] == sym)},
+                source={"state_id": 1, "solution_index": 0},
+            )
+        )
+    facts.extend(
+        [
+            EvidenceFact(
+                evidence_id="state-1-solution-0-tradeoff-row-f_1-column-f_2",
+                kind="tradeoff",
+                value={"row_symbol": "f_1", "column_symbol": "f_2", "value": -2.5, "local": True},
+                source={"state_id": 1, "solution_index": 0},
+            ),
+            EvidenceFact(
+                evidence_id="state-1-solution-0-tradeoff-row-f_1-column-f_3",
+                kind="tradeoff",
+                value={"row_symbol": "f_1", "column_symbol": "f_3", "value": -1.2, "local": True},
+                source={"state_id": 1, "solution_index": 0},
+            ),
+        ]
+    )
+    ctx = EvidenceContext(state_id=1, facts=facts)
+    outcome = GroundedChatService(client=None, mode="template").respond(
+        "Show the trade-off ranking if I improve Cost",
+        context=ctx,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "verified"
+    assert "per -1 unit of Cost" in outcome.answer.answer
+    assert outcome.presentation is not None and outcome.presentation.data_table is not None
+    table = outcome.presentation.data_table
+    assert table.columns[2].label == "Per -1 unit"
+    by_name = {row["objective"]: row["rate"] for row in table.rows}
+    assert by_name["Emissions"] == "+2.50"
+    assert by_name["Quality"] == "-1.20"

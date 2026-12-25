@@ -700,3 +700,38 @@ def test_universal_what_if_phrasings_and_genuine_decision_advice_guard() -> None
     for q in ("Should I improve the second objective?", "Which solution should I choose?"):
         refusal = service.respond(q, context=_RIVER_CONTEXT, profile=None, focus_solution_index=0)
         assert refusal.status == "abstained" and refusal.reason == "decision_advice"
+
+
+def test_override_step_summary_uses_impair_until_when_unclamped_and_impairing() -> None:
+    """Unclamped impairing overrides must emit 'Impair until' rather than hardcoded 'Improve until'."""
+    from desdeo.api.step_advisor import PartnerProjection, _ObjInfo, _override_step_summary  # noqa: PLC0415
+
+    target = _ObjInfo(
+        symbol="f_1",
+        name="WQCity",
+        maximize=True,
+        current=6.20,
+        ideal=6.34,
+        nadir=4.75,
+        value_evidence_id="e1",
+    )
+    partner = PartnerProjection(
+        symbol="f_3",
+        name="RFish",
+        maximize=True,
+        current=5.0,
+        delta=0.5,
+        estimated=5.5,
+        tradeoff_rate=-1.0,
+        rho=0.07,
+        clamped_level=None,
+    )
+    lead, _ = _override_step_summary(
+        sol_num=1,
+        target=target,
+        delta_i=-0.5,
+        primary=partner,
+        ceteris_paribus_names=[],
+    )
+    assert "Impair until" in lead
+    assert "Improve until" not in lead

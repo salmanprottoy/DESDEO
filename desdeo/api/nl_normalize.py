@@ -452,8 +452,14 @@ def _build_alias_tables(
     """Build unique and ambiguous multi/single-token alias maps for ``objectives``."""
     phrase_owners: dict[tuple[str, ...], list[tuple[str, str]]] = {}
     single_owners: dict[str, list[tuple[str, str]]] = {}
+    prefix_owners: dict[tuple[str, ...], list[tuple[str, str]]] = {}
 
     for pair in objectives:
+        raw_tokens = _split_name_tokens(pair[1])
+        if len(raw_tokens) >= 2:  # noqa: PLR2004 - shared leading acronym/prefix (e.g. "wq" in WQCity/WQBorder)
+            first = raw_tokens[0]
+            if len(first) >= 2 and first not in _GENERIC_SINGLE_TOKENS and first not in _STOP_WORDS:  # noqa: PLR2004
+                _add_owner(prefix_owners, (first,), pair)
         phrases = _objective_token_phrases(pair[1])
         for seq in phrases:
             _add_owner(phrase_owners, seq, pair)
@@ -465,8 +471,11 @@ def _build_alias_tables(
 
     unique_aliases = {seq: owners[0] for seq, owners in phrase_owners.items() if len(owners) == 1}
     ambiguous_aliases = {seq: owners for seq, owners in phrase_owners.items() if len(owners) >= 2}  # noqa: PLR2004
+    for seq, owners in prefix_owners.items():
+        if len(owners) >= 2 and seq not in unique_aliases:  # noqa: PLR2004
+            ambiguous_aliases[seq] = owners
     for tok, owners in single_owners.items():
-        if len(owners) == 1 and (tok,) not in unique_aliases:
+        if len(owners) == 1 and (tok,) not in unique_aliases and (tok,) not in ambiguous_aliases:
             unique_aliases[(tok,)] = owners[0]
     return unique_aliases, ambiguous_aliases
 
@@ -584,7 +593,7 @@ def _first_ambiguous_match(
     ordered_ambiguous: list[tuple[tuple[str, ...], list[tuple[str, str]]]],
 ) -> tuple[int, list[tuple[str, str]]] | None:
     for alias, candidates in ordered_ambiguous:
-        if len(alias) < 2:  # noqa: PLR2004
+        if len(alias) == 1 and len(alias[0]) < 2:  # noqa: PLR2004
             continue
         hit = _match_alias_at(text, tokens, index, alias)
         if hit is not None:

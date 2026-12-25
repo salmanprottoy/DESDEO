@@ -15,7 +15,7 @@
 	import Textarea from '$lib/components/ui/textarea/textarea.svelte';
 	import { api } from '$lib/api/client';
 	import type { components } from '$lib/api/client-types';
-	import type { StepMoveClass } from './apply-draft-move';
+	import type { ApplyDraftMoveResult, StepMoveClass } from './apply-draft-move';
 	import { glossed } from './glossary';
 
 	type AnswerClaim = components['schemas']['AnswerClaim'];
@@ -95,8 +95,9 @@
 		studyCondition?: 'A' | 'B' | null;
 		lockLocalModel?: boolean;
 		fullHeight?: boolean;
+		canApplyDraftMove?: boolean;
 		onSourceSelect?: (source: SourceSelection) => void;
-		onApplyDraftMove?: (classification: StepMoveClass[]) => void;
+		onApplyDraftMove?: (classification: StepMoveClass[]) => ApplyDraftMoveResult | void;
 	}
 
 	interface AnswerParts {
@@ -153,6 +154,7 @@
 		studyCondition = null,
 		lockLocalModel = false,
 		fullHeight = false,
+		canApplyDraftMove = true,
 		onSourceSelect,
 		onApplyDraftMove
 	}: Props = $props();
@@ -168,6 +170,7 @@
 	let loadingModelLabel = $state<string | null>(null);
 	let expandedTables = $state<Record<number, boolean>>({});
 	let appliedMoves = $state<Record<number, boolean>>({});
+	let applyFeedback = $state<Record<number, ApplyDraftMoveResult>>({});
 	let activation = 0;
 	let chatGeneration = 0;
 	let lastProblemId: number | null = null;
@@ -200,6 +203,7 @@
 		messages = [];
 		expandedTables = {};
 		appliedMoves = {};
+		applyFeedback = {};
 		isSending = false;
 	});
 
@@ -207,6 +211,7 @@
 		stateId;
 		solutionIndex;
 		appliedMoves = {};
+		applyFeedback = {};
 	});
 
 	onMount(async () => {
@@ -577,27 +582,58 @@
 			{/if}
 		</dl>
 		{#if onApplyDraftMove && move.classification.length > 0}
-			<div class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-				<Button
-					type="button"
-					size="sm"
-					variant={isApplied ? 'secondary' : 'default'}
-					disabled={isStale}
-					title={isStale
-						? `Switch back to state ${msgStateId}, solution ${msgSolIdx + 1} to apply this move`
-						: 'Copy these suggested classification values into the left XNIMBUS preference sliders'}
-					onclick={() => {
-						onApplyDraftMove?.(move.classification);
-						appliedMoves = { ...appliedMoves, [msgIndex]: true };
-					}}
-				>
-					{isApplied ? 'Applied to preference panel' : 'Apply to preference panel'}
-				</Button>
-				<span class="text-[11px] text-slate-600">
-					{isApplied
-						? 'Sliders updated — review them on the left, then click Iterate.'
-						: 'Prefills sliders only; click Iterate to compute new solutions.'}
-				</span>
+			{@const feedback = applyFeedback[msgIndex]}
+			<div class="mt-2 space-y-1.5 border-t border-slate-100 pt-2">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<Button
+						type="button"
+						size="sm"
+						variant={isApplied ? 'secondary' : 'default'}
+						disabled={isStale || !canApplyDraftMove}
+						title={isStale
+							? `Switch back to state ${msgStateId}, solution ${msgSolIdx + 1} to apply this move`
+							: !canApplyDraftMove
+								? 'Switch to the Current solutions tab to apply this move to the preference sliders'
+								: 'Copy these suggested classification values into the left XNIMBUS preference sliders'}
+						onclick={() => {
+							const result = onApplyDraftMove?.(move.classification);
+							appliedMoves = { ...appliedMoves, [msgIndex]: true };
+							if (result) {
+								applyFeedback = { ...applyFeedback, [msgIndex]: result };
+							}
+						}}
+					>
+						{isApplied ? 'Applied to preference panel' : 'Apply to preference panel'}
+					</Button>
+					<span class="text-[11px] text-slate-600">
+						{#if !canApplyDraftMove}
+							Switch to the Current solutions tab to apply this move to the preference sliders.
+						{:else if isApplied}
+							Sliders updated — review them on the left, then click Iterate.
+						{:else}
+							Prefills sliders only; click Iterate to compute new solutions.
+						{/if}
+					</span>
+				</div>
+				{#if isApplied && feedback && feedback.nudged.length > 0}
+					<p class="rounded border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] text-sky-900">
+						Precision adjustment applied to clear the 0.001 slider tolerance:
+						{feedback.nudged
+							.map((n) => {
+								const [reqStr, appStr] = fmtPair(n.requested, n.applied);
+								return `${n.name} (${reqStr} -> ${appStr})`;
+							})
+							.join(', ')}.
+					</p>
+				{/if}
+				{#if isApplied && feedback && feedback.boundLimited.length > 0}
+					<p class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-950">
+						Already within 0.0015 of bound (cannot move further on sliders):
+						{feedback.boundLimited
+							.map((b) => `${b.name} at ${b.bound} (${fmtNum(b.applied)})`)
+							.join(', ')}.
+					</p>
+				{/if}
 			</div>
 		{:else}
 			<p class="mt-2 border-t border-slate-100 pt-1.5 text-[11px] text-slate-600">

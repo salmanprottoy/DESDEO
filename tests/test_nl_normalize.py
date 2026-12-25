@@ -188,3 +188,22 @@ def test_mixed_resolved_and_ambiguous_query_still_triggers_clarification() -> No
     assert outcome.reason == "ambiguous_objective_reference"
     assert outcome.presentation is not None
     assert outcome.presentation.needs_clarification is True
+
+
+def test_short_acronym_wq_triggers_disambiguation_without_model_call() -> None:
+    """Terse 'WQ?' triggers clickable disambiguation for WQCity and WQBorder before any LLM call."""
+
+    class _NoCallClient:
+        def generate(self, *args: object, **kwargs: object) -> object:
+            raise AssertionError("LLM must not be called for ambiguous acronym 'WQ?'.")
+
+    outcome = GroundedChatService(client=_NoCallClient(), mode="prose").respond(  # type: ignore[arg-type]
+        "WQ?",
+        context=_CONTEXT,
+        profile=None,
+        focus_solution_index=0,
+    )
+    assert outcome.status == "abstained"
+    assert outcome.reason == "ambiguous_objective_reference"
+    assert outcome.presentation is not None
+    assert outcome.presentation.needs_clarification is True

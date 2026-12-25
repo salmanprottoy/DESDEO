@@ -2017,6 +2017,11 @@ def _natural_policy_text(
             f"I only have the computed DESDEO solver results for this session ({names}), not external "
             "forecasts, regulations, employment figures, or stakeholder opinions."
         ),
+        "global_optimality_unsupported": (
+            "NIMBUS computes Pareto-optimal compromise candidates for your stated preferences, not a single "
+            "globally optimal solution, and local KKT multipliers cannot prove global optimality across the "
+            "whole feasible set."
+        ),
         "out_of_range_solution": (
             f"This iteration currently has {len(valid)} solutions ({sol_list}), so there is no matching solution "
             f"beyond those. Ask me about {sol_list} instead."
@@ -3044,9 +3049,13 @@ def _policy_abstention_reason(message: str, context: EvidenceContext) -> str | N
             "unit_metadata_unavailable",
         ),
         (
-            r"\bweather\b|\bother\s+stakeholders?\b"
+            r"\bweather\b|\bother\s+stakeholders?\b|\bstakeholders?\b|\bvotes?\b"
             r"|\b(?:voters?|elections?|jobs?|directive|compliance|fish\s+species|drought|heatwave|councilman)\b",
             "external_information_unavailable",
+        ),
+        (
+            r"\bglobally?\s+optima(?:l|lity|um)\b|\bglobal\s+optimum\b|\bprove\b.*\boptima(?:l|lity)\b",
+            "global_optimality_unsupported",
         ),
         # What a different classification would give needs a new solve; the chat never predicts it.
         (

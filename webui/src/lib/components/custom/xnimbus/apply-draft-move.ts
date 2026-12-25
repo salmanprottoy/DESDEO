@@ -7,6 +7,26 @@ export interface StepMoveClass {
 	level?: number | null;
 }
 
+export interface AppliedNudge {
+	symbol: string;
+	name: string;
+	requested: number;
+	applied: number;
+}
+
+export interface BoundLimitedObjective {
+	symbol: string;
+	name: string;
+	bound: 'ideal' | 'nadir';
+	applied: number;
+}
+
+export interface ApplyDraftMoveResult {
+	values: number[];
+	nudged: AppliedNudge[];
+	boundLimited: BoundLimitedObjective[];
+}
+
 const PRECISION_MARGIN = 0.002;
 const MIN_CLASSIFICATION_DELTA = 0.0015;
 
@@ -30,17 +50,20 @@ function nudgePastPrecision(
 
 /**
  * Convert a Chat-XNIMBUS Draft Move classification into preference slider values
- * compatible with AppSidebar and validateIterationAllowed (without invoking Iterate).
+ * compatible with AppSidebar and validateIterationAllowed (without invoking Iterate),
+ * returning metadata for any precision nudge or near-bound clamp.
  */
-export function applyDraftMoveToPreferences(
+export function applyDraftMoveWithDetails(
 	problem: ProblemInfo,
 	classification: StepMoveClass[],
 	currentObjectives: Record<string, number>,
 	fallbackPreferences: number[] = []
-): number[] {
+): ApplyDraftMoveResult {
 	const bySymbol = new Map(classification.map((entry) => [entry.symbol, entry]));
+	const nudged: AppliedNudge[] = [];
+	const boundLimited: BoundLimitedObjective[] = [];
 
-	return problem.objectives.map((objective, idx) => {
+	const values = problem.objectives.map((objective, idx) => {
 		const ideal = objective.ideal ?? objective.nadir ?? 0;
 		const nadir = objective.nadir ?? objective.ideal ?? 0;
 		const low = Math.min(ideal, nadir);
@@ -63,16 +86,46 @@ export function applyDraftMoveToPreferences(
 				return nadir;
 			case 'Keep constant at':
 				return clamp(current ?? entry.level ?? fallback, low, high);
-			case 'Improve until': {
-				const raw = entry.level ?? ideal;
-				return nudgePastPrecision(raw, current, improveSign, low, high);
-			}
+			case 'Improve until':
 			case 'Impair until': {
-				const raw = entry.level ?? nadir;
-				return nudgePastPrecision(raw, current, impairSign, low, high);
+				const isImprove = entry.nimbus_class === 'Improve until';
+				const raw = entry.level ?? (isImprove ? ideal : nadir);
+				const clamped = clamp(raw, low, high);
+				const applied = nudgePastPrecision(raw, current, isImprove ? improveSign : impairSign, low, high);
+				if (current !== undefined && Math.abs(applied - current) < MIN_CLASSIFICATION_DELTA) {
+					boundLimited.push({
+						symbol: objective.symbol,
+						name: objective.name,
+						bound: isImprove ? 'ideal' : 'nadir',
+						applied
+					});
+				} else if (Math.abs(applied - clamped) > 1e-9) {
+					nudged.push({
+						symbol: objective.symbol,
+						name: objective.name,
+						requested: clamped,
+						applied
+					});
+				}
+				return applied;
 			}
 			default:
 				return clamp(entry.level ?? current ?? fallback, low, high);
 		}
 	});
+
+	return { values, nudged, boundLimited };
+}
+
+/**
+ * Convert a Chat-XNIMBUS Draft Move classification into preference slider values
+ * compatible with AppSidebar and validateIterationAllowed (without invoking Iterate).
+ */
+export function applyDraftMoveToPreferences(
+	problem: ProblemInfo,
+	classification: StepMoveClass[],
+	currentObjectives: Record<string, number>,
+	fallbackPreferences: number[] = []
+): number[] {
+	return applyDraftMoveWithDetails(problem, classification, currentObjectives, fallbackPreferences).values;
 }

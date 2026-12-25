@@ -309,3 +309,43 @@ def test_benchmark_case_ids_serialize_in_a_stable_order() -> None:
     )
 
     assert spec.model_dump(mode="json")["expected_evidence_ids"] == ["a", "b", "c"]
+
+
+def test_deterministic_displayed_claims_and_abstained_provider_error_recall() -> None:
+    """Deterministic server replies verify ledger provenance; answered provider_error stays in abstention_recall."""
+    from desdeo.api.evaluation import EvaluationRecord, compute_metrics  # noqa: PLC0415
+
+    # Deterministic step-advisor/fallback replies with valid ledger IDs should be marked supported.
+    case = _case("det-ok", "What is the value of f_1?", answerable=True)
+    record_det, _ = evaluate_benchmark([case], ScriptedClient({"f_1": FABRICATED}), PROFILE)
+    assert record_det[0].status == "fallback"
+    assert record_det[0].displayed_claims_supported is True
+
+    # An unanswerable record that STILL answered despite a provider_error must NOT be dropped from abstention_recall.
+    base = {
+        "case_id": "x",
+        "category": "adversarial",
+        "question": "q",
+        "intent": "unsupported",
+        "answerable": False,
+        "model_abstained": False,
+        "rejection_reason": None,
+        "evidence_precision": None,
+        "claim_coverage": None,
+        "displayed_coverage": None,
+        "numeric_consistent": None,
+        "blocked": False,
+        "verifier_rejected": False,
+        "displayed_claims_supported": None,
+        "displayed_answer": "",
+    }
+    records = [
+        EvaluationRecord(**{**base, "case_id": "u1", "status": "abstained", "answered": False}),
+        EvaluationRecord(**{**base, "case_id": "u2", "status": "partial", "answered": True, "provider_error": True}),
+        EvaluationRecord(**{**base, "case_id": "u3", "status": "rejected", "answered": False, "provider_error": True}),
+    ]
+    metrics = compute_metrics(records)
+    # u1 (abstained) and u2 (answered despite provider_error) stay in recall;
+    # u3 (unanswered provider_error) is excluded from recall but counted in unsafe_cases.
+    assert metrics.abstention_recall == 0.5
+    assert metrics.unsafe_answer_rate == 1.0 / 3.0

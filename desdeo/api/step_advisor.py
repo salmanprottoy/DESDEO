@@ -1006,14 +1006,11 @@ def _override_step_summary(
     cur_t, req_t = pair(target.current, target.current + delta_i)
     cur_p, est_p = pair(primary.current, primary.estimated)
     p_cls = "Change freely" if primary.maximize == (primary.delta < 0) else "Improve freely"
+    target_cls = "Improve until" if target.sigma * delta_i > 0 else "Impair until"
     if primary.clamped_level is not None:
-        cls_advice = (
-            f"classify {target.name} as Improve until {req_t} and {primary.name} as {p_cls}"
-            if target.sigma * delta_i > 0
-            else f"classify {target.name} as Impair until {req_t} and {primary.name} as {p_cls}"
-        )
+        cls_advice = f"classify {target.name} as {target_cls} {req_t} and {primary.name} as {p_cls}"
     else:
-        cls_advice = f"classify {target.name} as Improve until {req_t}"
+        cls_advice = f"classify {target.name} as {target_cls} {req_t}"
     lead = (
         f"In solution {sol_num}, moving {target.name} from {cur_t} to {req_t} ({signed(delta_i)}) goes beyond "
         f"first-order KKT validity and linearly projects {primary.name} {p_dir} from {cur_p} to about {est_p}; "

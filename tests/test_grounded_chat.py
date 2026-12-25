@@ -1148,3 +1148,27 @@ def test_tradeoff_meaning_without_matching_pair_is_not_invented() -> None:
     )
 
     assert outcome.reason != "deterministic_tradeoff_interpretation"
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_reason"),
+    [
+        ("Stakeholder votes?", "external_information_unavailable"),
+        ("Prove s1 globally optimal.", "global_optimality_unsupported"),
+    ],
+)
+def test_short_unanswerable_and_global_optimality_abstain_without_model_call(
+    question: str,
+    expected_reason: str,
+) -> None:
+    """Terse external-info and global-optimality prompts abstain deterministically before calling any LLM."""
+    outcome = GroundedChatService(client=_MustNotBeCalledClient(), mode="prose").respond(
+        question,
+        context=_tradeoff_rate_context(),
+        profile=_profile(),
+        focus_solution_index=0,
+    )
+
+    assert outcome.status == "abstained"
+    assert outcome.reason == expected_reason
+    assert outcome.answer.claims == []

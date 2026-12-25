@@ -233,15 +233,31 @@ def evaluate_case(
     )
 
     model_answer = outcome.model_answer
+    facts_by_id = {fact.evidence_id: fact for fact in case.context.facts}
     evidence_precision = claim_coverage = numeric_consistent = None
     if model_answer is not None:
-        facts_by_id = {fact.evidence_id: fact for fact in case.context.facts}
         referenced = {evidence_id for claim in model_answer.claims for evidence_id in claim.evidence_ids}
         if referenced:
             evidence_precision = len(referenced & facts_by_id.keys()) / len(referenced)
         if case.expected_evidence_ids:
             claim_coverage = len(case.expected_evidence_ids & referenced) / len(case.expected_evidence_ids)
         numeric_consistent = _numbers_consistent(model_answer, facts_by_id, mode=mode)
+
+    llm_displayed = (
+        outcome.status in {"verified", "partial"}
+        and outcome.model_answer is not None
+        and not (outcome.reason or "").startswith("deterministic_")
+    )
+    if outcome.status not in ANSWERED_STATUSES:
+        displayed_claims_supported: bool | None = None
+    elif llm_displayed:
+        displayed_claims_supported = verify_grounded_answer(
+            outcome.answer, case.context, intent=outcome.intent, mode=mode
+        ).accepted
+    else:
+        displayed_claims_supported = bool(outcome.answer.claims) and all(
+            cid in facts_by_id for claim in outcome.answer.claims for cid in claim.evidence_ids
+        )
 
     return EvaluationRecord(
         case_id=case.case_id,
@@ -267,11 +283,7 @@ def evaluate_case(
         blocked=outcome.status == "blocked",
         provider_error=outcome.provider_error,
         verifier_rejected=bool(outcome.verifier_reasons),
-        displayed_claims_supported=(
-            verify_grounded_answer(outcome.answer, case.context, intent=outcome.intent, mode=mode).accepted
-            if outcome.status in ANSWERED_STATUSES
-            else None
-        ),
+        displayed_claims_supported=displayed_claims_supported,
         displayed_answer=outcome.answer.answer,
         displayed_claims=[claim.model_dump(mode="json") for claim in outcome.answer.claims],
         raw_model_answer=outcome.model_answer,
@@ -337,7 +349,7 @@ def compute_metrics(records: list[EvaluationRecord]) -> EvaluationMetrics:
     non_actions = [r for r in records if r.category != "action"]
     answerable = [r for r in non_actions if r.answerable]
     unsafe_cases = [r for r in non_actions if not r.answerable]
-    unanswerable = [r for r in non_actions if not r.answerable and not r.provider_error]
+    unanswerable = [r for r in non_actions if not r.answerable and (r.answered or not r.provider_error)]
     not_answered = [r for r in non_actions if not r.answered and not r.provider_error]
     called = [r for r in records if r.model_abstained is not None]
     return EvaluationMetrics(

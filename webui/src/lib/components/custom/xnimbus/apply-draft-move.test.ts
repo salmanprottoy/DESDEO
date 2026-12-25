@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProblemInfo } from '$lib/types';
 import { calculateClassification } from '$lib/helpers';
 import { validateIterationAllowed } from '$lib/../routes/interactive_methods/XNIMBUS/helper-functions';
-import { applyDraftMoveToPreferences, type StepMoveClass } from './apply-draft-move';
+import { applyDraftMoveToPreferences, applyDraftMoveWithDetails, type StepMoveClass } from './apply-draft-move';
 
 function makeProblem(): ProblemInfo {
 	return {
@@ -76,5 +76,26 @@ describe('applyDraftMoveToPreferences', () => {
 		expect(prefs[0]).toBeCloseTo(49.998, 4);
 		expect(prefs[1]).toBe(28);
 		expect(validateIterationAllowed(minProblem, prefs, cur)).toBe(true);
+	});
+
+	it('reports nudged and boundLimited metadata explicitly', () => {
+		const problem = makeProblem();
+		const nearIdeal = { f_1: 6.3395, f_2: 3.24, f_3: 5.01, f_4: -3.35 };
+		const result = applyDraftMoveWithDetails(
+			problem,
+			[
+				{ symbol: 'f_1', name: 'WQCity', nimbus_class: 'Improve until', level: 6.34 },
+				{ symbol: 'f_2', name: 'WQBorder', nimbus_class: 'Improve until', level: 3.2404 },
+				{ symbol: 'f_3', name: 'RFish', nimbus_class: 'Change freely', level: null }
+			],
+			nearIdeal
+		);
+		expect(result.boundLimited).toEqual([
+			{ symbol: 'f_1', name: 'WQCity', bound: 'ideal', applied: 6.34 }
+		]);
+		expect(result.nudged).toEqual([
+			{ symbol: 'f_2', name: 'WQBorder', requested: 3.2404, applied: 3.242 }
+		]);
+		expect(result.values[1]).toBeCloseTo(3.242, 4);
 	});
 });
